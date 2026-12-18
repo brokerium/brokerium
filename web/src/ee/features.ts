@@ -10,3 +10,5 @@ export const MONITORING = 'monitoring';
 export const PROBLEMS = 'problems';
 /** Id of the configuration in the Enterprise feature catalog, which includes the consumer group tools. */
 export const CONFIGURATION = 'configuration';
+/** Id of the listeners, TLS and SASL of the clusters Brokerium creates in the Enterprise feature catalog. */
+export const SECURITY = 'security';

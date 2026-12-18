@@ -203,7 +203,7 @@ export function PlanPreview({ plan, irreversible, type }: PlanPreviewProps) {
   const summary = summarizeMoves(moves);
   const rows = compareDistributions(plan?.before, plan?.after);
   const warnings = plan?.warnings ?? [];
-  const View = planViews.find((v) => v.type === type)?.Component;
+  const views = planViews.filter((v) => v.type === type);
   return (
     <Stack gap="md">
       {plan?.summary && <Text>{plan.summary}</Text>}
@@ -227,7 +227,7 @@ export function PlanPreview({ plan, irreversible, type }: PlanPreviewProps) {
       )}
       {rows.length > 0 && <BeforeAfter rows={rows} before={plan?.before} after={plan?.after} />}
       {moves.length > 0 && <MovesTable moves={moves} />}
-      {View && plan && <View plan={plan} />}
+      {plan && views.map(({ Component }, i) => <Component key={i} plan={plan} />)}
       {hasContent(plan?.details) && (
         <Accordion variant="contained">
           <Accordion.Item value="details">

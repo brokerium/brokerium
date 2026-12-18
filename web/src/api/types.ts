@@ -462,6 +462,49 @@ export interface StartConfiguration {
   controllerHeap?: string;
 }
 
+/** Security protocols of the listeners of the clusters Brokerium creates (ADR 0026). */
+export type ListenerProtocol = 'PLAINTEXT' | 'SSL' | 'SASL_PLAINTEXT' | 'SASL_SSL';
+
+export type ListenerMechanism = 'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512';
+
+/** Whether clients of a TLS listener present certificates, as ssl.client.auth. */
+export type ListenerClientAuth = 'none' | 'requested' | 'required';
+
+/** A listener of the nodes of a cluster that Brokerium runs. */
+export interface Listener {
+  name: string;
+  port: number;
+  protocol: ListenerProtocol;
+  /** SASL_PLAINTEXT and SASL_SSL listeners only. */
+  mechanisms?: ListenerMechanism[];
+  /** TLS listeners only; none by default. */
+  clientAuth?: ListenerClientAuth;
+}
+
+/** The listeners of the nodes of a cluster that Brokerium runs. */
+export interface Listeners {
+  /** Listeners of brokers and combined nodes. */
+  clients: Listener[];
+  /** The client listener that brokers connect to each other on. */
+  interBroker: string;
+  /** The listener of controllers and combined nodes, called CONTROLLER. */
+  controller: Listener;
+  /** Agent clusters: the address the listeners of a node bind to instead of 0.0.0.0, by agent node id. */
+  bind?: Record<string, string>;
+}
+
+/** brokerium: the Kafka CA of the installation; ca: an uploaded CA with its key; nodes: an uploaded certificate per node. */
+export type CertificateSource = 'brokerium' | 'ca' | 'nodes';
+
+/** Certificates, authorization and SASL users of the listeners of a cluster that Brokerium runs. */
+export interface ListenerSecurity {
+  certificates?: CertificateSource;
+  /** Keeps allow.everyone.if.no.acl.found=true although a client listener authenticates. */
+  allowEveryoneIfNoAcl?: boolean;
+  /** SASL users the cluster starts with besides those of Brokerium; their passwords are uploaded first. */
+  users?: string[];
+}
+
 /**
  * Params per operation type (body of POST /clusters/{id}/operations: {type, params}).
  * The server always returns a 'planned' operation; POST /operations/{id}/confirm starts it.
@@ -510,6 +553,10 @@ export interface OperationParams {
     configuration?: StartConfiguration;
     /** Brokerium Enterprise: the id that the storage of every node is formatted with. */
     kafkaClusterId?: string;
+    /** Brokerium Enterprise: the listeners of the nodes instead of those of Apache Kafka. */
+    listeners?: Listeners;
+    /** Brokerium Enterprise: certificates, authorization and SASL users of the listeners. */
+    security?: ListenerSecurity;
   };
   'destroy-cluster': Record<string, never>;
   'scale-node-pool': { pool: string; replicas: number };
