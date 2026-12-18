@@ -56,6 +56,7 @@ type editionDeps struct {
 	sampler  *metrics.Sampler
 	log      *slog.Logger
 	nodes    *nodes.Manager
+	hosts    *api.NodesAPI
 }
 
 func run(log *slog.Logger) error {
@@ -119,8 +120,11 @@ func run(log *slog.Logger) error {
 			LabNetwork: cfg.LabNetwork, ServerInContainer: dockerClusters.InContainer(), KafkaMirror: cfg.KafkaMirror},
 		Releases: &kafkacompat.Releases{Mirror: cfg.KafkaMirror, Log: log}}
 	engine.Extend(nodeManager)
+	hosts := &api.NodesAPI{Gateway: gateway, Pools: nodeManager, PublicURL: cfg.PublicURL, AgentEndpoint: cfg.AgentEndpoint,
+		Proxy: cfg.AgentProxy, NoProxy: cfg.AgentNoProxy, CertificateWarning: certWarning,
+		Transport: cfg.AgentTransport, InsecureEndpoint: cfg.AgentInsecureEndpoint, InsecureTLS: cfg.AgentInsecureTLS}
 	editionAPIs, err := setupEdition(ctx, editionDeps{cfg: cfg, store: st, clusters: clusters, engine: engine, box: box,
-		sampler: sampler, log: log, nodes: nodeManager})
+		sampler: sampler, log: log, nodes: nodeManager, hosts: hosts})
 	if err != nil {
 		return err
 	}
@@ -137,9 +141,7 @@ func run(log *slog.Logger) error {
 		DockerClusters: dockerClusters}
 	exts := append([]api.Extension{
 		&api.OperationsAPI{Engine: engine, Sampler: sampler},
-		&api.NodesAPI{Gateway: gateway, Pools: nodeManager, PublicURL: cfg.PublicURL, AgentEndpoint: cfg.AgentEndpoint,
-			Proxy: cfg.AgentProxy, NoProxy: cfg.AgentNoProxy, CertificateWarning: certWarning,
-			Transport: cfg.AgentTransport, InsecureEndpoint: cfg.AgentInsecureEndpoint, InsecureTLS: cfg.AgentInsecureTLS},
+		hosts,
 		&api.UpgradesAPI{Advisor: nodeManager},
 	}, editionAPIs...)
 	httpServer := &http.Server{
