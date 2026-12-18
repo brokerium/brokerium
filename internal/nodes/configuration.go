@@ -272,6 +272,23 @@ func RollingRestart(p *ops.Planner, nodes []*store.Node, only []int32) ([]ops.St
 	return restartSteps(p, classify(nodes), restartParams{NodeIDs: only})
 }
 
+// RestartSteps plans restarting nodes one at a time behind health gates in the order of
+// rolling-restart, followed by a preferred leader election. Without gateFirst the first restart
+// does not wait for a healthy cluster, for restarts that make the cluster reachable again.
+func RestartSteps(p *ops.Planner, nodes []*store.Node, gateFirst bool) []ops.StepSpec {
+	if len(nodes) == 0 {
+		return nil
+	}
+	steps, _, err := restartSteps(p, classify(nodes), restartParams{})
+	if err != nil {
+		return nil
+	}
+	if !gateFirst {
+		steps = steps[1:]
+	}
+	return steps
+}
+
 // WriteConfiguration plans writing the server.properties of nodes again without restarting them,
 // in the order of rolling restarts; the nodes read the file when they start next.
 func WriteConfiguration(p *ops.Planner, nodes []*store.Node) []ops.StepSpec {

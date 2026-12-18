@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -96,6 +97,9 @@ type View struct {
 	Certificates []nodes.CertificateStatus `json:"certificates"`
 	// Uploaded are the names of the users with uploaded passwords.
 	Uploaded []string `json:"uploadedUsers"`
+	// Pending are the PLAIN users of a running cluster whose uploaded passwords the nodes get with
+	// change-listeners.
+	Pending []string `json:"pendingUsers"`
 }
 
 // managed returns a cluster whose nodes Brokerium runs.
@@ -117,7 +121,7 @@ func (s *Service) View(ctx context.Context, clusterID string) (*View, error) {
 		return nil, err
 	}
 	ls, sec, custom := nodes.ClusterListeners(c)
-	v := &View{Custom: custom, Listeners: ls, Security: sec, Uploaded: []string{},
+	v := &View{Custom: custom, Listeners: ls, Security: sec, Uploaded: []string{}, Pending: []string{},
 		Registration: Registration{Listener: nodes.RegistrationListener(c), BootstrapServers: c.BootstrapServers,
 			Protocol: c.Security.Protocol, SASLMechanism: c.Security.SASLMechanism, Username: c.Security.Username}}
 	if v.Registration.Protocol == "" {
@@ -131,6 +135,10 @@ func (s *Service) View(ctx context.Context, clusterID string) (*View, error) {
 		v.Uploaded = append(v.Uploaded, name)
 	}
 	slices.Sort(v.Uploaded)
+	for name := range mat.Secrets.PendingUsers {
+		v.Pending = append(v.Pending, name)
+	}
+	slices.Sort(v.Pending)
 	if mat.CACertPEM != "" {
 		certs, err := kafkatls.ParseCerts(mat.CACertPEM)
 		if err != nil {
@@ -171,8 +179,10 @@ func (s *Service) hasKafkaNodes(ctx context.Context, clusterID string) (bool, er
 }
 
 // Upload checks and stores what the operator brings for the listeners of a cluster. Users and the
-// CA belong to a cluster that has no nodes yet; certificates of nodes can be replaced later and
-// are loaded by the nodes like renewed ones.
+// CA of a cluster that has no nodes yet are those it is created with. The users of a running
+// cluster are its PLAIN users, whose passwords the nodes get with change-listeners, and its CA can
+// be uploaded until it has TLS listeners. Certificates of nodes can be replaced later and are
+// loaded by the nodes like renewed ones.
 func (s *Service) Upload(ctx context.Context, clusterID string, u Upload, actor string) (map[string]any, error) {
 	c, err := s.managed(ctx, clusterID)
 	if err != nil {
@@ -182,8 +192,8 @@ func (s *Service) Upload(ctx context.Context, clusterID string, u Upload, actor 
 	if err != nil {
 		return nil, err
 	}
-	if running && (len(u.Users) > 0 || u.CA != nil) {
-		return nil, fmt.Errorf("%w: the cluster runs already; users and the CA are chosen when a cluster is created", ErrBadUpload)
+	if ls, _, _ := nodes.ClusterListeners(c); running && u.CA != nil && ls.HasTLS() {
+		return nil, fmt.Errorf("%w: the cluster has TLS listeners, whose certificates keep coming from their CA", ErrBadUpload)
 	}
 	mat, err := s.Nodes.LoadSecurity(ctx, c.ID)
 	if err != nil {
@@ -195,12 +205,20 @@ func (s *Service) Upload(ctx context.Context, clusterID string, u Upload, actor 
 		if err != nil {
 			return nil, err
 		}
-		mat.Secrets.Users = users
 		names := make([]string, 0, len(u.Users))
 		for _, user := range u.Users {
 			names = append(names, user.Name)
 		}
-		summary["users"] = names
+		if running {
+			if mat.Secrets.PendingUsers == nil {
+				mat.Secrets.PendingUsers = map[string]string{}
+			}
+			maps.Copy(mat.Secrets.PendingUsers, users)
+			summary["pendingUsers"] = names
+		} else {
+			mat.Secrets.Users = users
+			summary["users"] = names
+		}
 	}
 	if u.CA != nil {
 		subject, err := setCA(mat, *u.CA)
