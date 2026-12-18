@@ -95,6 +95,9 @@ func (m *Manager) StepKinds() map[string]ops.StepFunc {
 		KindSyncBootstrap: m.stepSyncBootstrap,
 		KindRebalance:     m.stepRebalance,
 
+		KindInstallExporter: m.stepInstallExporter,
+		KindCleanExporter:   m.stepCleanExporter,
+
 		KindStrimziScale:    m.stepStrimziScale,
 		KindStrimziWaitPool: m.stepStrimziWaitPool,
 		KindStrimziRoll:     m.stepStrimziRoll,
@@ -446,9 +449,19 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if err := agentcfg.Validate(props, heap); err != nil {
 		return nil, fmt.Errorf("configuration of %s: %w", a.Name, err)
 	}
+	e, err := m.exporterOf(ctx, x.Cluster.ID)
+	if err != nil {
+		return nil, err
+	}
+	opts, exporter, err := exporterOpts(ctx, m.send, m.Cfg.KafkaMirror, e, a, n, host)
+	if err != nil {
+		return nil, err
+	}
+	limits := LogLimits(cfg)
 	// Agents before 0.5.0 ignore the limits of the log files and LOG_DIR.
 	if _, err := m.send(ctx, a, &agentv1.Command{Action: &agentv1.Command_WriteConfig{WriteConfig: &agentv1.WriteConfig{
-		Properties: props, HeapOpts: heap, Logging: boundedLogs, LogDir: dirs.logs}}}, time.Minute); err != nil {
+		Properties: props, HeapOpts: heap, KafkaOpts: opts, LogDir: dirs.logs,
+		Logging: &agentv1.KafkaLogging{MaxAgeDays: limits.MaxAgeDays, MaxFiles: limits.MaxFiles}}}}, time.Minute); err != nil {
 		return nil, err
 	}
 	detail := map[string]any{"quorumKind": kind, "quorum": quorum, "advertisedHost": host, "dataDir": props["log.dirs"],
@@ -456,8 +469,11 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if dirs.metadata != "" {
 		detail["metadataDir"] = dirs.metadata
 	}
+	if exporter != nil {
+		detail["jmxExporter"] = exporter
+	}
 	if RequireCapability(n, agentcaps.Logging) == nil {
-		detail["logFiles"] = fmt.Sprintf("rolled files kept %d days, at most %d per log", boundedLogs.GetMaxAgeDays(), boundedLogs.GetMaxFiles())
+		detail["logFiles"] = fmt.Sprintf("rolled files kept %d days, at most %d per log", limits.MaxAgeDays, limits.MaxFiles)
 	} else {
 		detail["logFiles"] = "the logging configuration of the Kafka release: the agent before 0.5.0 does not bound the log files"
 	}
