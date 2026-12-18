@@ -227,10 +227,14 @@ func compute(in input) diff {
 	}
 	for _, id := range unionIDs(in.desired.Brokers, in.stored.Brokers) {
 		for _, name := range union(in.desired.Brokers[id], in.stored.Brokers[id]) {
-			key, _ := in.catalog.Key(kafkaconfig.Broker, name)
+			key, known := in.catalog.Key(kafkaconfig.Broker, name)
 			want, set := in.desired.Brokers[id][name]
 			old, had := in.stored.Brokers[id][name]
 			changed := set != had || want != old
+			if !changed && (!known || key.ReadOnly) {
+				// A value that a takeover kept in server.properties of the node.
+				continue
+			}
 			d.write = d.write || (in.managed && changed)
 			if !slices.Contains(in.alive, id) {
 				if changed && !slices.Contains(d.offline, id) {
@@ -539,7 +543,7 @@ func (s *Service) planApply(ctx context.Context, p *ops.Planner, raw json.RawMes
 		desired = *params.Configuration
 	}
 	chk := newChecker(c, cat, p.View, staticErr)
-	chk.logging = stored.Logging
+	chk.logging, chk.stored = stored.Logging, stored
 	desired, problems := chk.check(desired)
 	if len(problems) > 0 {
 		return nil, &InvalidError{Problems: problems}
