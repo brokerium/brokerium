@@ -4,9 +4,9 @@ name: e2e
 # the lab cluster beta and a small Docker cluster, then agents behind a TLS-terminating proxy),
 # docker-clusters (scenarios that create Docker clusters with the Docker provider), zookeeper (the
 # ZooKeeper-based lab clusters delta and epsilon) and enterprise (the scenarios of Brokerium
-# Enterprise against beta). Runs on pull requests, nightly and on demand. Pull requests run only
-# the jobs their changes need; the job e2e, a required check, passes when every job succeeded or
-# was skipped.
+# Enterprise against alpha, beta, delta and epsilon). Runs on pull requests, nightly and on demand.
+# Pull requests run only the jobs their changes need; the job e2e, a required check, passes when
+# every job succeeded or was skipped.
 on:
   pull_request:
   workflow_dispatch:
@@ -32,6 +32,9 @@ env:
   DOCKER_SCENARIOS: TestScaleOutAndBalance|TestNodeLifecycle|TestMigrateStaticQuorum|TestRollingUpgrade|TestCombinedNodes
   ZOOKEEPER_SCENARIOS: TestZooKeeperClusters
   OTHER_SCENARIOS: TestStrimzi|TestAgentVMs
+  # The scenarios of the Enterprise build (tags e2e,enterprise); the enterprise job fails for one
+  # without a job.
+  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems
 
 jobs:
   changes:
@@ -90,7 +93,7 @@ jobs:
       BROKERIUM_E2E_CERT_LIFETIME: 3m
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: jdx/mise-action@v5.2.8
+      - uses: jdx/mise-action@v5.6.1
         with:
           install: true
           install_args: go
@@ -215,7 +218,7 @@ jobs:
       BROKERIUM_KAFKA_MIRROR: http://kafka-mirror:8090/kafka
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: jdx/mise-action@v5.2.8
+      - uses: jdx/mise-action@v5.6.1
         with:
           install: true
           install_args: go
@@ -297,7 +300,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: jdx/mise-action@v5.2.8
+      - uses: jdx/mise-action@v5.6.1
         with:
           install: true
           install_args: go
@@ -354,35 +357,78 @@ jobs:
     needs: changes
     if: needs.changes.outputs.enterprise == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: jdx/mise-action@v5.2.8
+      - uses: jdx/mise-action@v5.6.1
         with:
           install: true
           install_args: go
-      - name: Lab (PostgreSQL and beta)
-        run: docker compose -f deploy/lab/compose.yaml --profile beta up -d --wait postgres beta-c1 beta-b1
+      - name: Every Enterprise scenario has a job
+        run: |
+          scenarios=$(go test -tags e2e,enterprise -list . ./test/e2e)
+          missing=$(grep '^Test' <<< "$scenarios" |
+            grep -vxE "$API_SCENARIOS|$PROXY_SCENARIOS|$DOCKER_SCENARIOS|$ZOOKEEPER_SCENARIOS|$OTHER_SCENARIOS|$ENTERPRISE_SCENARIOS" || true)
+          if [ -n "$missing" ]; then
+            echo "::error::Scenarios that no job of e2e.yml runs: $(tr '\n' ' ' <<< "$missing")"
+            exit 1
+          fi
+      # The brokers of delta run an image built from the Kafka 3.5.2 release, cached as in the
+      # zookeeper job.
+      - name: Cached Kafka 3.5.2
+        id: kafka-release
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: deploy/lab/kafka/dist
+          key: lab-kafka-3.5.2
+      - name: Download Kafka 3.5.2
+        if: steps.kafka-release.outputs.cache-hit != 'true'
+        run: |
+          file=kafka_2.13-3.5.2.tgz
+          mkdir -p deploy/lab/kafka/dist
+          curl -fsSL --connect-timeout 20 --speed-limit 102400 --speed-time 30 --retry 2 -o "deploy/lab/kafka/dist/$file" \
+            "https://archive.apache.org/dist/kafka/3.5.2/$file"
+          sum=$(docker compose -f deploy/lab/compose.yaml --profile delta config --format json |
+            jq -r '.services["delta-b1"].build.args.KAFKA_SHA512')
+          echo "$sum  deploy/lab/kafka/dist/$file" | sha512sum -c -
+      - name: Cache Kafka 3.5.2
+        if: steps.kafka-release.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: deploy/lab/kafka/dist
+          key: lab-kafka-3.5.2
+      - name: Lab (PostgreSQL, alpha, beta, delta and epsilon)
+        run: |
+          docker compose -f deploy/lab/compose.yaml --profile alpha --profile beta --profile delta --profile epsilon \
+            up -d --wait postgres alpha-c1 alpha-c2 alpha-c3 alpha-b1 alpha-b2 alpha-b3 beta-c1 beta-b1 \
+            delta-zk delta-b1 delta-b2 delta-b3 epsilon-zk epsilon-b1 epsilon-b2 epsilon-b3
       # licensetest makes the server trust the public test signing key, with which the scenarios
       # sign their license keys. The scenarios use the API only, so there is no dashboard build.
       - name: Build
         run: go build -tags enterprise,licensetest -o bin/brokerium-server-enterprise ./cmd/brokerium-server
+      # TestEnterpriseMonitoring scrapes GET /metrics with this token.
       - name: Start the server
+        env:
+          BROKERIUM_METRICS_TOKEN: e2e-metrics-token
         run: |
           nohup ./bin/brokerium-server-enterprise > server.log 2>&1 &
           for _ in $(seq 1 60); do curl -fs localhost:8080/readyz && break; sleep 1; done
-      - name: Register beta
+      - name: Register alpha and beta
         run: |
           api() { curl -fsS -b jar -c jar -H 'Content-Type: application/json' -H 'X-Brokerium-Request: 1' "$@"; }
           api -d '{"username":"admin","password":"brokerium-admin"}' localhost:8080/api/v1/auth/login > /dev/null
+          api -d '{"name":"alpha","bootstrapServers":["localhost:19101"]}' localhost:8080/api/v1/clusters > /dev/null
           api -d '{"name":"beta","bootstrapServers":["localhost:29101"]}' localhost:8080/api/v1/clusters > /dev/null
       - name: Scenarios
-        run: go test -tags e2e,enterprise -count=1 -timeout 10m -v -run '^TestEnterprise' ./test/e2e
+        env:
+          BROKERIUM_E2E_METRICS_TOKEN: e2e-metrics-token
+        run: go test -tags e2e,enterprise -count=1 -timeout 15m -v -run "^($ENTERPRISE_SCENARIOS)$" ./test/e2e
       - name: Diagnostics
         if: failure()
         run: |
           tail -n 200 server.log
           docker ps -a
+          docker compose -f deploy/lab/compose.yaml --profile delta --profile epsilon logs --tail 50 2>&1 || true
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

@@ -40,8 +40,11 @@ type HealthGateArgs struct {
 	ExpectFenced []int32 `json:"expectFenced,omitempty"`
 	// Receivers are the brokers that receive replicas in the data move after the gate: the gate
 	// stops while a volume of one of them is full. Gates without receivers ignore disks.
-	Receivers      []int32 `json:"receivers,omitempty"`
-	TimeoutSeconds int     `json:"timeoutSeconds,omitempty"`
+	Receivers []int32 `json:"receivers,omitempty"`
+	// IgnoreTopics lists topics whose under-replicated and under-min-ISR partitions do not stop
+	// the gate, because the operation changes the replication of these topics.
+	IgnoreTopics   []string `json:"ignoreTopics,omitempty"`
+	TimeoutSeconds int      `json:"timeoutSeconds,omitempty"`
 }
 
 // ReassignArgs are the target assignments of one batch.
@@ -126,11 +129,11 @@ func aliveBrokers(v *cluster.View) map[int32]bool {
 }
 
 // HealthProblems lists the reasons a cluster fails the health gate: offline partitions,
-// partitions under min.insync.replicas or under-replicated, no controller or lagging voters,
-// fenced brokers the operation does not expect and full volumes of the brokers that receive
-// replicas next.
+// partitions under min.insync.replicas or under-replicated outside the ignored topics, no
+// controller or lagging voters, fenced brokers the operation does not expect and full volumes of
+// the brokers that receive replicas next.
 func HealthProblems(v *cluster.View, args HealthGateArgs) []string {
-	h := v.Health
+	h := cluster.WithoutTopics(v.Health, v.Snapshot, args.IgnoreTopics)
 	var p []string
 	if h.OfflinePartitions > 0 {
 		p = append(p, fmt.Sprintf("%d offline partition(s)", h.OfflinePartitions))

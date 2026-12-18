@@ -72,7 +72,7 @@ docker run -d --name brokerium -p 8080:8080 -p 8443:8443 \
   -v brokerium-data:/var/lib/brokerium \
   -e BROKERIUM_ADMIN_PASSWORD=change-me \
   -e BROKERIUM_DATABASE_URL='postgres://brokerium:secret@db.example.com:5432/brokerium?sslmode=require' \
-  bvaliev/brokerium-server:0.3.2
+  bvaliev/brokerium-server:0.4.0
 ```
 
 Keep `/var/lib/brokerium` on a volume or set `BROKERIUM_SECRET_KEY`: the server refuses to
@@ -81,7 +81,7 @@ start when the database was sealed with another key.
 Images are published to Docker Hub as `bvaliev/brokerium-server` and `bvaliev/brokerium-agent`
 for `linux/amd64` and `linux/arm64`, and Brokerium Enterprise as
 `bvaliev/brokerium-server-enterprise` with the same tags. To build them from source, run
-`make images VERSION=0.3.2` (add `EDITION=enterprise` for the Enterprise server image).
+`make images VERSION=0.4.0` (add `EDITION=enterprise` for the Enterprise server image).
 
 #### Docker clusters
 
@@ -100,7 +100,7 @@ docker run -d --name brokerium --network brokerium-lab -p 8080:8080 -p 8443:8443
   -e BROKERIUM_ADMIN_PASSWORD=change-me \
   -e BROKERIUM_DATABASE_URL='postgres://brokerium:brokerium@brokerium-db:5432/brokerium?sslmode=disable' \
   -e BROKERIUM_DOCKER_AGENT_ENDPOINT=brokerium:8443 \
-  bvaliev/brokerium-server:0.3.2
+  bvaliev/brokerium-server:0.4.0
 ```
 
 - The server runs as the non-root user 65532, so it needs the group of the socket. On Linux that
@@ -166,6 +166,11 @@ the sidebar. The lab node image of Docker clusters also keeps the `LICENSE`, `NO
 | `BROKERIUM_DEBUG` | `0` | `1` logs every API request. |
 | `BROKERIUM_LICENSE` | none | License key of Brokerium Enterprise; takes precedence over a key added on the **License** page. The Community edition ignores it. |
 | `BROKERIUM_LICENSE_FILE` | none | File that contains the license key, for example a mounted Secret; used when `BROKERIUM_LICENSE` is empty. |
+| `BROKERIUM_PROMETHEUS_URL` | none | Prometheus that the Monitoring tab queries (Enterprise); takes precedence over the data source of the **Monitoring** page ([details](monitoring.md#data-source)). |
+| `BROKERIUM_PROMETHEUS_USERNAME`, `BROKERIUM_PROMETHEUS_PASSWORD_FILE` | none | Basic authentication of that Prometheus: the username and a file with the password. |
+| `BROKERIUM_PROMETHEUS_TOKEN_FILE` | none | File with a bearer token for that Prometheus, instead of basic authentication. |
+| `BROKERIUM_PROMETHEUS_CA_FILE` | none | File with the PEM CA certificates of that Prometheus. |
+| `BROKERIUM_METRICS_TOKEN`, `BROKERIUM_METRICS_TOKEN_FILE` | none | Bearer token, or a file that holds it, of `GET /metrics` (Enterprise); without one the endpoint is off ([details](monitoring.md#the-metrics-endpoint)). |
 
 ## Agents on virtual machines and bare metal
 
