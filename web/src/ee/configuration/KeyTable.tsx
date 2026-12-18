@@ -72,10 +72,24 @@ interface KeyTableProps {
   onChange: (name: string, value: string) => void;
   /** Opens the values of single brokers of a key; the view of all keys offers them. */
   onBrokerValues?: (key: ConfigurationKey) => void;
+  /** Shows what the brokers report; clusters that Brokerium has yet to create have no brokers. */
+  reported?: boolean;
 }
 
 /** Keys with their documentation and update mode, the value of the configuration and what the brokers report. */
-export function KeyTable({ keys, form, line, brokers, staticAllowed, staticReason, editable, errors, onChange, onBrokerValues }: KeyTableProps) {
+export function KeyTable({
+  keys,
+  form,
+  line,
+  brokers,
+  staticAllowed,
+  staticReason,
+  editable,
+  errors,
+  onChange,
+  onBrokerValues,
+  reported = true,
+}: KeyTableProps) {
   if (keys.length === 0) {
     return (
       <Text size="sm" c="dimmed" ta="center" py="sm">
@@ -84,13 +98,13 @@ export function KeyTable({ keys, form, line, brokers, staticAllowed, staticReaso
     );
   }
   return (
-    <Table.ScrollContainer minWidth={860}>
+    <Table.ScrollContainer minWidth={reported ? 860 : 560}>
       <Table verticalSpacing={6} highlightOnHover>
         <Table.Thead>
           <Table.Tr>
-            <Table.Th w="34%">Key</Table.Th>
-            <Table.Th w="33%">Value</Table.Th>
-            <Table.Th>Brokers report</Table.Th>
+            <Table.Th w={reported ? '34%' : '50%'}>Key</Table.Th>
+            <Table.Th w={reported ? '33%' : undefined}>Value</Table.Th>
+            {reported && <Table.Th>Brokers report</Table.Th>}
             {onBrokerValues && <Table.Th w={44} />}
           </Table.Tr>
         </Table.Thead>
@@ -153,11 +167,13 @@ export function KeyTable({ keys, form, line, brokers, staticAllowed, staticReaso
                     error={errors[k.name]}
                   />
                 </Table.Td>
-                <Table.Td>
-                  <Text size="xs" ff="monospace" c="dimmed" style={{ wordBreak: 'break-all' }}>
-                    {currentSummary(k.current, brokers)}
-                  </Text>
-                </Table.Td>
+                {reported && (
+                  <Table.Td>
+                    <Text size="xs" ff="monospace" c="dimmed" style={{ wordBreak: 'break-all' }}>
+                      {currentSummary(k.current, brokers)}
+                    </Text>
+                  </Table.Td>
+                )}
                 {onBrokerValues && (
                   <Table.Td>
                     {!k.readOnly && (

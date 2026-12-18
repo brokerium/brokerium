@@ -44,6 +44,9 @@ const (
 	KindUpgrade       = "node-upgrade"
 	KindSyncBootstrap = "node-sync-bootstrap"
 	KindRebalance     = "node-rebalance"
+	// KindSaveConfiguration stores the Kafka configuration of a new cluster before its nodes are
+	// configured.
+	KindSaveConfiguration = "node-save-configuration"
 )
 
 // NodeArgs are the arguments of node steps. Steps address agent nodes by Node, the agent node
@@ -73,6 +76,12 @@ type HostsArgs struct {
 	Hosts          []NodeArgs `json:"hosts"`
 }
 
+// ConfigurationArgs are the arguments of the step that stores the Kafka configuration of a new
+// cluster.
+type ConfigurationArgs struct {
+	Configuration Configuration `json:"configuration"`
+}
+
 func (m *Manager) StepKinds() map[string]ops.StepFunc {
 	return map[string]ops.StepFunc{
 		KindSetSettings:   m.stepSetSettings,
@@ -94,6 +103,8 @@ func (m *Manager) StepKinds() map[string]ops.StepFunc {
 		KindUpgrade:       m.stepUpgrade,
 		KindSyncBootstrap: m.stepSyncBootstrap,
 		KindRebalance:     m.stepRebalance,
+
+		KindSaveConfiguration: m.stepSaveConfiguration,
 
 		KindStrimziScale:    m.stepStrimziScale,
 		KindStrimziWaitPool: m.stepStrimziWaitPool,
@@ -229,6 +240,63 @@ func (m *Manager) stepSetSettings(ctx context.Context, x *ops.Exec, raw json.Raw
 		x.Client = cl
 	}
 	return map[string]any{"updated": true}, nil
+}
+
+// stepSaveConfiguration stores the Kafka configuration of a new cluster as its first revision,
+// which the nodes get in their server.properties when they are configured.
+func (m *Manager) stepSaveConfiguration(ctx context.Context, x *ops.Exec, raw json.RawMessage) (any, error) {
+	var a ConfigurationArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	cfg := &store.KafkaConfiguration{ClusterID: x.Cluster.ID, Cluster: a.Configuration.Cluster, Brokers: a.Configuration.Brokers,
+		UpdatedBy: x.Op.CreatedBy}
+	err := m.Store.SaveKafkaConfiguration(ctx, cfg, 0, nil)
+	if errors.Is(err, store.ErrConflict) {
+		stored, err := m.Store.GetKafkaConfiguration(ctx, x.Cluster.ID)
+		if err != nil {
+			return nil, err
+		}
+		sameBrokers := maps.EqualFunc(stored.Brokers, cfg.Brokers, func(a, b map[string]string) bool { return maps.Equal(a, b) })
+		if !maps.Equal(stored.Cluster, cfg.Cluster) || !sameBrokers {
+			return nil, fmt.Errorf("the cluster already has another Kafka configuration (revision %d)", stored.Revision)
+		}
+		// The step ran before the server restarted.
+		return map[string]any{"revision": stored.Revision, "alreadySaved": true}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	detail, _ := json.Marshal(configurationDetail(x.Op.ID, a.Configuration, cfg.Revision))
+	if err := m.Store.AddAudit(ctx, store.AuditEntry{Actor: x.Op.CreatedBy, Action: "cluster.configuration", ClusterID: x.Cluster.ID,
+		Target: x.Cluster.Name, Detail: detail}); err != nil {
+		return nil, err
+	}
+	return map[string]any{"revision": cfg.Revision}, nil
+}
+
+// configurationDetail describes the configuration of a new cluster for the audit log in the form
+// of the changes that apply-configuration saves.
+func configurationDetail(operation string, cfg Configuration, revision int64) map[string]any {
+	set := cfg.Cluster
+	if set == nil {
+		set = map[string]string{}
+	}
+	out := map[string]any{"operation": operation, "revision": revision, "set": set, "removed": []string{}}
+	if len(cfg.Brokers) > 0 {
+		brokers := map[int32]any{}
+		for id, values := range cfg.Brokers {
+			brokers[id] = map[string]any{"set": values, "removed": []string{}}
+		}
+		out["brokers"] = brokers
+	}
+	if cfg.BrokerHeap != "" {
+		out["brokerHeap"] = cfg.BrokerHeap
+	}
+	if cfg.ControllerHeap != "" {
+		out["controllerHeap"] = cfg.ControllerHeap
+	}
+	return out
 }
 
 func (m *Manager) stepCheckHosts(ctx context.Context, x *ops.Exec, raw json.RawMessage) (any, error) {

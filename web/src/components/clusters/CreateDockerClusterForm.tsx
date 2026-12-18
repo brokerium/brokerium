@@ -4,6 +4,7 @@ import { Alert, Button, Group, NumberInput, Stack, Text, TextInput } from '@mant
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { useState } from 'react';
 
+import { useNewClusterSettings } from '@ee';
 import { type PlannedCluster, useCreateNewCluster } from '../../api/clusters';
 import { useDefaultKafkaVersion } from '../../api/server';
 import { COMBINED_WARNING, MAX_VOTERS } from '../../lib/bootstrap';
@@ -47,7 +48,12 @@ export function CreateDockerClusterForm({ onCancel, onDone }: CreateDockerCluste
     .split(',')
     .map((r) => r.trim())
     .filter(Boolean);
-  const valid = name !== '' && !nameError && !versionError && !countError;
+  const settings = useNewClusterSettings({
+    provider: 'docker',
+    version: versionError ? null : version.trim(),
+    brokers: brokers + combined,
+  });
+  const valid = name !== '' && !nameError && !versionError && !countError && !settings.error;
 
   const submit = () =>
     create.mutate(
@@ -61,9 +67,10 @@ export function CreateDockerClusterForm({ onCancel, onDone }: CreateDockerCluste
           version: version.trim(),
           quorum,
           racks: rackList,
+          ...settings.params,
         },
       },
-      { onSuccess: setPlanned },
+      { onSuccess: setPlanned, onError: settings.planFailed },
     );
 
   if (planned) return <PlannedClusterPreview planned={planned} onBack={() => setPlanned(null)} onDone={onDone} />;
@@ -105,6 +112,7 @@ export function CreateDockerClusterForm({ onCancel, onDone }: CreateDockerCluste
         value={racks}
         onChange={(e) => setRacks(e.currentTarget.value)}
       />
+      {settings.section}
       {combined > 0 && (
         <Alert color="yellow" variant="light" icon={<IconAlertTriangle size={18} />}>
           {COMBINED_WARNING}

@@ -10,11 +10,13 @@ import type {
   DashboardEdition,
   GroupAction,
   NavExtension,
+  NewClusterSettings,
   OverviewColumn,
   PlanView,
   TopicAction,
   TopicTab,
   UseConfigCatalog,
+  UseNewClusterSettings,
 } from '../lib/edition';
 
 export const dashboardEdition: DashboardEdition = { edition: 'community' };
@@ -38,3 +40,7 @@ export const brokersTabActions: BrokersTabAction[] = [];
 export const planViews: PlanView[] = [];
 
 export const useConfigCatalog: UseConfigCatalog = () => undefined;
+
+const noNewClusterSettings: NewClusterSettings = { section: null, params: {}, planFailed: () => undefined };
+
+export const useNewClusterSettings: UseNewClusterSettings = () => noNewClusterSettings;

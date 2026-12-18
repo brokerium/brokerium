@@ -1,21 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Brokerium-Commercial
 
-import {
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Paper,
-  SegmentedControl,
-  Stack,
-  Switch,
-  Table,
-  Text,
-  TextInput,
-  Title,
-} from '@mantine/core';
-import { IconAlertTriangle, IconArrowBackUp, IconDeviceFloppy, IconInfoCircle, IconRefresh, IconSearch } from '@tabler/icons-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { Alert, Badge, Button, Group, Paper, SegmentedControl, Stack, Table, Text, Title } from '@mantine/core';
+import { IconAlertTriangle, IconArrowBackUp, IconDeviceFloppy, IconInfoCircle, IconRefresh } from '@tabler/icons-react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { errorMessage, isApiError } from '../../api/errors';
@@ -37,21 +24,21 @@ import {
   useSaveConfiguration,
 } from '../api/configuration';
 import { CONFIGURATION } from '../features';
+import { AllKeys } from './AllKeys';
 import { BrokerValuesModal } from './BrokerValuesModal';
 import {
   changedKeys,
   type ConfigurationForm,
   desiredFromForm,
-  filterKeys,
+  formErrors,
   formFromDesired,
   type HeapForm,
-  heapError,
-  parseHeap,
   problemsByField,
   problemsOf,
   sentence,
-  valueError,
+  without,
 } from './configuration';
+import { type HeapField, HeapTable } from './HeapTable';
 import { KeyTable } from './KeyTable';
 
 type Mode = 'sections' | 'all';
@@ -60,8 +47,6 @@ const MODES: { value: Mode; label: string }[] = [
   { value: 'sections', label: 'Sections' },
   { value: 'all', label: 'All keys' },
 ];
-
-const PAGE = 50;
 
 /** The Kafka configuration of the cluster (ADR 0025): sections of keys, the heap, paths and listeners. */
 export default function ConfigurationTab() {
@@ -86,35 +71,6 @@ function ConfigurationLoader({ clusterId }: { clusterId: string }) {
     return <QueryError error={query.error} title="Could not load the configuration" onRetry={() => void query.refetch()} />;
   }
   return <ConfigurationEditor key={query.data.revision} clusterId={clusterId} view={query.data} />;
-}
-
-/** The messages of values the server would refuse, by key and by "key@broker". */
-function formErrors(form: ConfigurationForm, keys: Map<string, ConfigurationKey>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(form.cluster)) {
-    const key = keys.get(name);
-    const err = key && valueError(key, value);
-    if (err) out[name] = err;
-  }
-  for (const [id, values] of Object.entries(form.brokers)) {
-    for (const [name, value] of Object.entries(values)) {
-      const key = keys.get(name);
-      const err = key && valueError(key, value);
-      if (err) out[`${name}@${id}`] = `broker ${id}: ${err}`;
-    }
-  }
-  const brokerHeap = heapError(form.brokerHeap);
-  if (brokerHeap) out.brokerHeap = brokerHeap;
-  const controllerHeap = heapError(form.controllerHeap);
-  if (controllerHeap) out.controllerHeap = controllerHeap;
-  return out;
-}
-
-function without(record: Record<string, string>, field: string): Record<string, string> {
-  if (!(field in record)) return record;
-  const out = { ...record };
-  delete out[field];
-  return out;
 }
 
 interface EditorProps {
@@ -162,7 +118,7 @@ function ConfigurationEditor({ clusterId, view }: EditorProps) {
     });
     setServerProblems((p) => Object.fromEntries(Object.entries(p).filter(([field]) => !field.startsWith(`${name}@`))));
   };
-  const setHeap = (field: 'brokerHeap' | 'controllerHeap', heap: HeapForm) => {
+  const setHeap = (field: HeapField, heap: HeapForm) => {
     setForm((f) => ({ ...f, [field]: heap }));
     setServerProblems((p) => without(p, field));
   };
@@ -312,7 +268,7 @@ function ConfigurationEditor({ clusterId, view }: EditorProps) {
           <ListenersSection view={view} />
         </>
       ) : (
-        <AllKeys view={view} form={form} table={table} />
+        <AllKeys keys={view.keys} line={view.release.line} form={form} table={table} />
       )}
 
       {brokerKey && (
@@ -331,107 +287,30 @@ function ConfigurationEditor({ clusterId, view }: EditorProps) {
   );
 }
 
-interface AllKeysProps {
-  view: ConfigurationView;
-  form: ConfigurationForm;
-  table: (keys: ConfigurationKey[], perBroker: boolean) => ReactNode;
-}
-
-/** Every key of the catalog of the release, with a search over names and documentation. */
-function AllKeys({ view, form, table }: AllKeysProps) {
-  const [query, setQuery] = useState('');
-  const [onlySet, setOnlySet] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
-  const keys = filterKeys(view.keys, query, onlySet, form);
-  return (
-    <Stack gap="sm">
-      <Group gap="sm">
-        <TextInput
-          placeholder="Search keys and their documentation"
-          leftSection={<IconSearch size={14} />}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.currentTarget.value);
-            setLimit(PAGE);
-          }}
-          w={340}
-        />
-        <Switch label="Only keys the configuration sets" checked={onlySet} onChange={(e) => setOnlySet(e.currentTarget.checked)} />
-        <Text size="sm" c="dimmed">
-          {keys.length} of {view.keys.length} keys of Kafka {view.release.line}
-        </Text>
-      </Group>
-      <Paper withBorder radius="md" p="xs">
-        {table(keys.slice(0, limit), true)}
-      </Paper>
-      {keys.length > limit && (
-        <Group justify="center">
-          <Button variant="subtle" size="xs" onClick={() => setLimit((l) => l + PAGE * 4)}>
-            Show more ({keys.length - limit} hidden)
-          </Button>
-        </Group>
-      )}
-    </Stack>
-  );
-}
-
 interface HeapSectionProps {
   view: ConfigurationView;
   form: ConfigurationForm;
   editable: Availability;
   errors: Record<string, string>;
-  onChange: (field: 'brokerHeap' | 'controllerHeap', heap: HeapForm) => void;
+  onChange: (field: HeapField, heap: HeapForm) => void;
 }
 
 function HeapSection({ view, form, editable, errors, onChange }: HeapSectionProps) {
-  const disabled = !editable.allowed || !view.static.allowed;
-  const rows: { field: 'brokerHeap' | 'controllerHeap'; label: string; heap: HeapForm; fallback: HeapForm }[] = [
-    { field: 'brokerHeap', label: 'Brokers and combined nodes', heap: form.brokerHeap, fallback: parseHeap(view.defaultHeaps.broker) },
-    { field: 'controllerHeap', label: 'Controllers', heap: form.controllerHeap, fallback: parseHeap(view.defaultHeaps.controller) },
-  ];
+  const availability: Availability = !editable.allowed
+    ? editable
+    : { allowed: view.static.allowed, reason: view.static.reason };
   return (
     <Section
       title="Heap"
       description="The -Xms and -Xmx of the Kafka processes on the nodes Brokerium runs. A change restarts the nodes of the role one at a time."
     >
-      <Table verticalSpacing={6}>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Nodes</Table.Th>
-            <Table.Th>Initial heap (-Xms)</Table.Th>
-            <Table.Th>Maximum heap (-Xmx)</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {rows.map((r) => (
-            <Table.Tr key={r.field}>
-              <Table.Td>
-                <Text size="sm">{r.label}</Text>
-                {errors[r.field] && (
-                  <Text size="xs" c="red">
-                    {errors[r.field]}
-                  </Text>
-                )}
-              </Table.Td>
-              {(['xms', 'xmx'] as const).map((part) => (
-                <Table.Td key={part}>
-                  <TextInput
-                    size="xs"
-                    value={r.heap[part]}
-                    placeholder={r.fallback[part]}
-                    description={`default ${r.fallback[part]}`}
-                    disabled={disabled}
-                    title={disabled ? (editable.allowed ? view.static.reason : editable.reason) : undefined}
-                    aria-label={`${r.label}: ${part === 'xms' ? 'initial' : 'maximum'} heap`}
-                    onChange={(e) => onChange(r.field, { ...r.heap, [part]: e.currentTarget.value })}
-                    styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
-                  />
-                </Table.Td>
-              ))}
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
+      <HeapTable
+        form={form}
+        defaults={view.defaultHeaps}
+        availability={availability}
+        errors={errors}
+        onChange={onChange}
+      />
     </Section>
   );
 }
