@@ -9,14 +9,15 @@ import (
 	"testing"
 
 	"github.com/brokerium/brokerium/internal/kafka"
+	"github.com/brokerium/brokerium/internal/kafkacompat"
 	"github.com/brokerium/brokerium/internal/ops"
 	"github.com/brokerium/brokerium/internal/store"
 )
 
-// combinedSnapshot is a cluster with controllers 1 and 2, combined node 3 and brokers 101 and
-// 102 in racks r3, r1 and r2; controller 1 leads the quorum.
+// combinedSnapshot is a KRaft cluster with controllers 1 and 2, combined node 3 and brokers 101
+// and 102 in racks r3, r1 and r2; controller 1 leads the quorum.
 func combinedSnapshot() *kafka.Snapshot {
-	return &kafka.Snapshot{
+	return &kafka.Snapshot{Mode: kafka.ModeKRaft,
 		Brokers: []kafka.Broker{{ID: 3, Rack: "r3", Alive: true}, {ID: 101, Rack: "r1", Alive: true}, {ID: 102, Rack: "r2", Alive: true}},
 		Quorum: &kafka.Quorum{LeaderID: 1,
 			Voters:    []kafka.QuorumReplica{{NodeID: 1, DirectoryID: "d1"}, {NodeID: 2, DirectoryID: "d2"}, {NodeID: 3, DirectoryID: "d3"}},
@@ -25,14 +26,15 @@ func combinedSnapshot() *kafka.Snapshot {
 	}
 }
 
-// combinedFleet holds the managed nodes of combinedSnapshot and the free host free-1.
+// combinedFleet holds the managed nodes of combinedSnapshot, on Kafka 4.3.1, and the free host
+// free-1.
 func combinedFleet(extra ...*store.Node) fleet {
 	return fleetOf(append([]*store.Node{
-		host("c-1", "ctl-1", runs("c1", RoleController, 1)),
-		host("c-2", "ctl-2", runs("c1", RoleController, 2)),
-		host("x-3", "both-3", runs("c1", RoleCombined, 3)),
-		host("b-101", "kafka-1", runs("c1", RoleBroker, 101)),
-		host("b-102", "kafka-2", runs("c1", RoleBroker, 102)),
+		host("c-1", "ctl-1", runs("c1", RoleController, 1), status(onKafka)),
+		host("c-2", "ctl-2", runs("c1", RoleController, 2), status(onKafka)),
+		host("x-3", "both-3", runs("c1", RoleCombined, 3), status(onKafka)),
+		host("b-101", "kafka-1", runs("c1", RoleBroker, 101), status(onKafka)),
+		host("b-102", "kafka-2", runs("c1", RoleBroker, 102), status(onKafka)),
 		host("f-1", "free-1"),
 	}, extra...)...)
 }
@@ -272,7 +274,7 @@ func TestCombinedRestartOrder(t *testing.T) {
 				t.Errorf("restart order %v, want %v (voters first, the leader last, then brokers)", order, tt.want)
 			}
 
-			upgrade, err := upgradePlan(p, mn, upgradeParams{Version: "4.4.0"})
+			upgrade, err := upgradePlan(p, mn, upgradeParams{Version: "4.4.0"}, kafkacompat.Builtin())
 			if err != nil {
 				t.Fatal(err)
 			}

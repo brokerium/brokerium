@@ -5,7 +5,8 @@ name: e2e
 # docker-clusters (scenarios that create Docker clusters with the Docker provider, and Kafka
 # containers with the logging configuration of the agent), zookeeper (the
 # ZooKeeper-based lab clusters delta and epsilon) and enterprise (the scenarios of Brokerium
-# Enterprise against alpha, beta, delta and epsilon). Runs on pull requests, nightly and on demand.
+# Enterprise against alpha, beta, delta, epsilon and a Docker cluster). Runs on pull requests,
+# nightly and on demand.
 # Pull requests run only the jobs their changes need; the job e2e, a required check, passes when
 # every job succeeded or was skipped.
 on:
@@ -35,7 +36,7 @@ env:
   OTHER_SCENARIOS: TestStrimzi|TestAgentVMs
   # The scenarios of the Enterprise build (tags e2e,enterprise); the enterprise job fails for one
   # without a job.
-  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems|TestEnterpriseGroupTools
+  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems|TestEnterpriseGroupTools|TestEnterpriseConfiguration
 
 jobs:
   changes:
@@ -73,7 +74,8 @@ jobs:
               esac
               case "$file" in
                 *.md | ee/LICENSE | internal/tools/*) ;;
-                ee/* | internal/* | cmd/* | test/e2e/* | go.mod | go.sum | Makefile | .mise.toml | .github/workflows/e2e.yml)
+                ee/* | internal/* | cmd/* | test/e2e/* | go.mod | go.sum | Makefile | .mise.toml | .github/workflows/e2e.yml | \
+                  deploy/docker/agent-lab.Dockerfile)
                   enterprise=true ;;
               esac
             done <<< "$files"
@@ -214,6 +216,8 @@ jobs:
       # Kafka mirror of this job: the target of TestRollingUpgrade.
       KAFKA_RELEASES: "4.4.0"
       BROKERIUM_E2E_UPGRADE_TO: "4.4.0"
+      # TestRollingUpgrade expects the release list from the listing of the mirror.
+      BROKERIUM_E2E_RELEASE_SOURCE: mirror
       # Docker cluster nodes resolve the mirror on the lab network, programs on the runner through
       # /etc/hosts.
       BROKERIUM_KAFKA_MIRROR: http://kafka-mirror:8090/kafka
@@ -255,13 +259,15 @@ jobs:
         with:
           path: kafka-mirror
           key: kafka-releases-${{ env.KAFKA_RELEASES }}
-      # OpenResty serves the releases in the layout of the Apache mirrors.
+      # OpenResty serves the releases in the layout of the Apache mirrors, with the directory
+      # listing that the server reads the releases from.
       - name: Kafka mirror
         run: |
           cat > kafka-mirror.conf <<'EOF'
           server {
               listen 8090;
               root /srv;
+              autoindex on;
           }
           EOF
           image=openresty/openresty:1.31.1.1-4-alpine
@@ -403,6 +409,9 @@ jobs:
           docker compose -f deploy/lab/compose.yaml --profile alpha --profile beta --profile delta --profile epsilon \
             up -d --wait postgres alpha-c1 alpha-c2 alpha-c3 alpha-b1 alpha-b2 alpha-b3 beta-c1 beta-b1 \
             delta-zk delta-b1 delta-b2 delta-b3 epsilon-zk epsilon-b1 epsilon-b2 epsilon-b3
+      # TestEnterpriseConfiguration changes a static key of a Docker cluster it creates.
+      - name: Agent image for Docker clusters
+        run: docker build -f deploy/docker/agent-lab.Dockerfile --build-arg VERSION=ci -t "$BROKERIUM_AGENT_IMAGE" .
       # licensetest makes the server trust the public test signing key, with which the scenarios
       # sign their license keys. The scenarios use the API only, so there is no dashboard build.
       - name: Build
@@ -423,6 +432,7 @@ jobs:
       - name: Scenarios
         env:
           BROKERIUM_E2E_METRICS_TOKEN: e2e-metrics-token
+          BROKERIUM_E2E_HEAVY: "1"
         run: go test -tags e2e,enterprise -count=1 -timeout 15m -v -run "^($ENTERPRISE_SCENARIOS)$" ./test/e2e
       - name: Diagnostics
         if: failure()

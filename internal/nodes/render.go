@@ -79,10 +79,10 @@ func settingsOf(c *store.Cluster) Settings {
 		s.MinISR = min(2, s.ReplicationFactor)
 	}
 	if s.BrokerHeap == "" {
-		s.BrokerHeap = "-Xmx512m -Xms512m"
+		s.BrokerHeap = DefaultHeap(c.Provider, RoleBroker)
 	}
 	if s.ControllerHeap == "" {
-		s.ControllerHeap = "-Xmx384m -Xms384m"
+		s.ControllerHeap = DefaultHeap(c.Provider, RoleController)
 	}
 	if s.KafkaClusterID == "" {
 		s.KafkaClusterID = c.KafkaClusterID
@@ -340,22 +340,18 @@ func dirsOf(docker bool, n *store.Node) (nodeDirs, error) {
 	return d, nil
 }
 
-// renderProperties builds server.properties for a node. host is the container name of a Docker
-// node and the advertised host of an agent node, dirs its Kafka directories. quorum is either a
-// bootstrap server list (dynamic) or a voters string (static). Docker lab nodes get a second
-// client listener published on localhost; agent nodes have one, advertised on their host.
+// renderProperties builds server.properties for a node before the configuration of its cluster
+// is applied (see configure): the keys Brokerium owns and its defaults. host is the container name
+// of a Docker node and the advertised host of an agent node, dirs its Kafka directories. quorum is
+// either a bootstrap server list (dynamic) or a voters string (static). Docker lab nodes get a
+// second client listener published on localhost; agent nodes have one, advertised on their host.
 // Combined nodes have the client listeners of a broker and the controller listener of a
 // controller.
 func renderProperties(s Settings, docker bool, role, host string, dirs nodeDirs, id int32, rack, quorumKind, quorum string) map[string]string {
 	p := map[string]string{
-		"node.id":                          strconv.Itoa(int(id)),
-		"controller.listener.names":        "CONTROLLER",
-		"log.dirs":                         strings.Join(dirs.data, ","),
-		"num.partitions":                   "6",
-		"default.replication.factor":       strconv.Itoa(s.ReplicationFactor),
-		"min.insync.replicas":              strconv.Itoa(s.MinISR),
-		"auto.create.topics.enable":        "false",
-		"group.initial.rebalance.delay.ms": "0",
+		"node.id":                   strconv.Itoa(int(id)),
+		"controller.listener.names": "CONTROLLER",
+		"log.dirs":                  strings.Join(dirs.data, ","),
 		// ACLs are enforced once defined; without any ACL access stays open, and the
 		// PLAINTEXT lab principal remains a super user.
 		"authorizer.class.name":          "org.apache.kafka.metadata.authorizer.StandardAuthorizer",
@@ -364,6 +360,9 @@ func renderProperties(s Settings, docker bool, role, host string, dirs nodeDirs,
 	}
 	if dirs.metadata != "" {
 		p["metadata.log.dir"] = dirs.metadata
+	}
+	for k, d := range defaultsFor(s, docker, role) {
+		p[k] = d.Value
 	}
 	if quorumKind == "static" {
 		p["controller.quorum.voters"] = quorum
@@ -403,12 +402,6 @@ func renderProperties(s Settings, docker bool, role, host string, dirs nodeDirs,
 	}
 	p["listeners"] = strings.Join(listeners, ",")
 	p["advertised.listeners"] = strings.Join(advertised, ",")
-	p["offsets.topic.replication.factor"] = strconv.Itoa(s.ReplicationFactor)
-	p["transaction.state.log.replication.factor"] = strconv.Itoa(s.ReplicationFactor)
-	p["transaction.state.log.min.isr"] = strconv.Itoa(s.MinISR)
-	p["share.coordinator.state.topic.replication.factor"] = strconv.Itoa(s.ReplicationFactor)
-	p["share.coordinator.state.topic.min.isr"] = strconv.Itoa(s.MinISR)
-	p["log.segment.bytes"] = "16777216"
 	if rack != "" {
 		p["broker.rack"] = rack
 	}

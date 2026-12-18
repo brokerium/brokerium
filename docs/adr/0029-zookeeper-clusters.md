@@ -65,3 +65,43 @@ upgrade to 4.x. Each step is a rolling change of every broker, done by hand toda
   three more hosts during and after the migration.
 - The revert during a migration still needs the operator in ZooKeeper.
 - The compatibility table grows with every Kafka release.
+
+## Amendment 2026-12-18: the compatibility table, the release list and the current release
+
+The KRaft part ships first, for `rolling-upgrade` of agent, Docker and Strimzi clusters; the
+two-pass upgrade of ZooKeeper-based clusters follows with their adoption.
+
+- **The table** in `internal/kafkacompat` has one entry per line from 3.5 to 4.4, from the Java
+  version page of the documentation and `MetadataVersion.java` of each line:
+  - Java: brokers and controllers of 3.x need 11 or later, of 4.x 17 or later. The supported
+    runtimes are 11 and 17 up to 3.8, with 21 from 3.9; 17 and 21 for 4.0 and 4.1, with 25 from
+    4.2. The documentation of 3.x also names Java 8, deprecated since Kafka 3.0, which Brokerium
+    does not upgrade onto. A runtime below the minimum of the target refuses it; one that its line
+    does not support is a warning.
+  - `inter.broker.protocol.version` of the lines with ZooKeeper mode (3.5-IV2 to 3.9-IV0), the
+    latest production `metadata.version` of every line (3.5-IV2 to 4.4-IV2) and the lowest one its
+    brokers start with: 3.3-IV3 from 4.0 on.
+  - Paths: any later release of the same or a later line in one rolling upgrade. KRaft clusters
+    reach 4.x from 3.3 on; ZooKeeper-based clusters only through 3.9.1 or later and the migration;
+    clusters in migration and downgrades are refused. Lines newer than the table get the
+    requirements of the newest line of their major with a warning; an unknown major is refused.
+  - Known defects: defects of brokers and controllers that restarts and upgrades meet or that lose
+    data, with the affected releases, the releases that fix them, whether only the target of an
+    upgrade meets them, and the broker setting without which a cluster is not exposed (tiered
+    storage): KAFKA-15353, KAFKA-16583, KAFKA-16814, KAFKA-16886, KAFKA-19192, KAFKA-20322,
+    KAFKA-20732 and KAFKA-20979.
+- **The release list** comes from the directory listing of the mirror when one is set, else, or
+  when the mirror has no listing, from the archive; a fetched list is kept for a day, a failed fetch
+  is tried again after an hour while a list fetched before stays in use, and without either the
+  server uses the releases built into it. Only releases from 3.5.0 count.
+- **The current release** of a node is the release of the Kafka process that its agent reports,
+  else its active release. The brokers of the view count where no agent reports, and decide for
+  clusters without agents; Strimzi clusters take the release of their `Kafka` resource. Brokers
+  without an agent of the cluster are named in the plan, which does not reach them. Nodes on
+  different releases, as after an interrupted upgrade, go to the newest of them or later. When
+  every node runs the target already and the settings name another release, the plan only records
+  the target in the settings, the release of nodes added later.
+- **API and edition.** `GET /api/v1/kafka-releases` and `GET /api/v1/clusters/{id}/upgrade-targets`,
+  with the checks of `rolling-upgrade` for every newer release, are Community: they make the
+  existing upgrade correct ([ADR 0016](0016-editions-and-license-keys.md), amendment 2026-11-20).
+  The Upgrade tab offers only the releases they allow and says why it does not offer newer ones.

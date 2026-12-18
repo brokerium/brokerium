@@ -12,6 +12,7 @@ import (
 
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/kafka"
+	"github.com/brokerium/brokerium/internal/kafkacompat"
 	"github.com/brokerium/brokerium/internal/ops"
 	"github.com/brokerium/brokerium/internal/store"
 )
@@ -66,10 +67,10 @@ func plannerFor(c *store.Cluster, snap *kafka.Snapshot) *ops.Planner {
 	return &ops.Planner{Cluster: c, View: &cluster.View{Cluster: c, Snapshot: snap, Health: cluster.Health{QuorumLeader: 1}}}
 }
 
-// runningSnapshot is a cluster with voters 1-3 and brokers 101-103 in racks r1-r3; broker 103 is
-// fenced, and topic t has two partitions on all brokers.
+// runningSnapshot is a KRaft cluster with voters 1-3 and brokers 101-103 in racks r1-r3; broker 103
+// is fenced, and topic t has two partitions on all brokers.
 func runningSnapshot() *kafka.Snapshot {
-	return &kafka.Snapshot{
+	return &kafka.Snapshot{Mode: kafka.ModeKRaft,
 		Brokers: []kafka.Broker{{ID: 101, Rack: "r1", Alive: true}, {ID: 102, Rack: "r2", Alive: true}, {ID: 103, Rack: "r3", Fenced: true}},
 		Quorum: &kafka.Quorum{LeaderID: 1,
 			Voters:    []kafka.QuorumReplica{{NodeID: 1}, {NodeID: 2}, {NodeID: 3}},
@@ -80,15 +81,19 @@ func runningSnapshot() *kafka.Snapshot {
 	}
 }
 
-// runningFleet holds the managed nodes of runningSnapshot and free hosts free-1 to free-3.
+// onKafka is the status of an agent that runs Kafka 4.3.1 on Java 21.
+const onKafka = `{"activeVersion":"4.3.1","javaVersion":"21.0.8"}`
+
+// runningFleet holds the managed nodes of runningSnapshot, on Kafka 4.3.1, and free hosts free-1
+// to free-3.
 func runningFleet(extra ...*store.Node) fleet {
 	nodes := []*store.Node{
-		host("c-1", "ctl-1", runs("c1", RoleController, 1)),
-		host("c-2", "ctl-2", runs("c1", RoleController, 2)),
-		host("c-3", "ctl-3", runs("c1", RoleController, 3)),
-		host("b-101", "kafka-1", runs("c1", RoleBroker, 101)),
-		host("b-102", "kafka-2", runs("c1", RoleBroker, 102)),
-		host("b-103", "kafka-3", runs("c1", RoleBroker, 103)),
+		host("c-1", "ctl-1", runs("c1", RoleController, 1), status(onKafka)),
+		host("c-2", "ctl-2", runs("c1", RoleController, 2), status(onKafka)),
+		host("c-3", "ctl-3", runs("c1", RoleController, 3), status(onKafka)),
+		host("b-101", "kafka-1", runs("c1", RoleBroker, 101), status(onKafka)),
+		host("b-102", "kafka-2", runs("c1", RoleBroker, 102), status(onKafka)),
+		host("b-103", "kafka-3", runs("c1", RoleBroker, 103), status(onKafka)),
 		host("f-1", "free-1", rack("r3")),
 		host("f-2", "free-2"),
 		host("f-3", "free-3", rack("r1")),
@@ -733,7 +738,7 @@ func TestRestartAndUpgradeAddressHostsByID(t *testing.T) {
 	if last := restart.Steps[len(restart.Steps)-1]; last.Kind != KindSyncBootstrap {
 		t.Errorf("last step %s, want the bootstrap servers updated", last.Kind)
 	}
-	upgrade, err := upgradePlan(p, mn, upgradeParams{Version: "4.4.0"})
+	upgrade, err := upgradePlan(p, mn, upgradeParams{Version: "4.4.0"}, kafkacompat.Builtin())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -827,7 +832,7 @@ func TestGatesWithoutDataIgnoreDisks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upgrade, err := upgradePlan(p, mn, upgradeParams{Version: "4.4.0"})
+	upgrade, err := upgradePlan(p, mn, upgradeParams{Version: "4.4.0"}, kafkacompat.Builtin())
 	if err != nil {
 		t.Fatal(err)
 	}

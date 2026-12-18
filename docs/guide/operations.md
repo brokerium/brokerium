@@ -52,18 +52,80 @@ confirmed, paused, resumed, cancelled or discarded an operation (`operation.plan
 | Add / remove controller | Grows or shrinks a dynamic quorum one voter at a time; a new controller runs on an agent host you choose. Combined nodes are not removed. |
 | Migrate quorum | Moves a static quorum to a dynamic one (`kraft.version` 1, Kafka 4.1+ on every node). Irreversible. |
 | Rolling restart | Restarts nodes one at a time: controllers and combined nodes first with the quorum leader last, then brokers. Each node must come back as a new Kafka process; a combined node also waits for its replicas to be in sync. |
-| Rolling upgrade | Downloads the release on every node, then restarts them one at a time on it and checks that each runs the new release. Warns about known defects (KAFKA-20979 in 4.1.0 to 4.3.1) and checks Java 17+. |
+| Rolling upgrade | Downloads the release on every node, then restarts them one at a time on it and checks that each runs the new release. Checks the upgrade path, the Java runtimes and `metadata.version` first and warns about known defects ([upgrades](#upgrades)). |
 | Finalize upgrade | Raises `metadata.version` and other features. Irreversible. |
 | Scale node pool | Strimzi broker pools, see [clusters](clusters.md#strimzi). |
 | Create / delete cluster nodes | Creates the controllers, brokers and combined nodes of a cluster on agent hosts you choose ([agent clusters](clusters.md#agent-clusters)) or in Docker, on Kafka 4.2.0 or later; deletes Docker lab clusters. |
 | Change replication factor (Enterprise) | Raises or lowers the replication factor of topics, internal topics included. New replicas go to the least loaded brokers by replicas and data, on racks the partition uses least; lowering removes replicas from the end of the list, those on stopped brokers and out of sync first, and keeps the leader and the preferred replica. Runs as throttled, batched reassignments and ends with a preferred leader election. Refuses a replication factor above the serving brokers and warns about one below `min.insync.replicas`. |
 | Change topic configs (Enterprise) | Sets or removes configs of topics, such as `min.insync.replicas`. The brokers validate the change when it is planned; the plan shows the old and the new values and warns when producers with `acks=all` would fail. |
 | Align broker configs (Enterprise) | Gives dynamic broker configs one cluster-wide value, the value most brokers have or one you choose, and removes the values of single brokers. Refuses read-only and sensitive configs, those that differ by design (ids, roles, listeners, log and metadata directories, racks, TLS stores) and the cordons and replication throttles of operations. |
+| Apply configuration (Enterprise) | Applies the Kafka configuration of the cluster ([Kafka configuration](configuration.md)): dynamic keys through IncrementalAlterConfigs for the whole cluster or single brokers, validated by the brokers when it is planned; static keys and the heap in the `server.properties` of the nodes Brokerium runs, followed by a rolling restart. Clusters without agents change dynamic keys only. |
 
 Which operations a cluster offers depends on its Kafka mode and the versions of its brokers
 ([Kafka versions and modes](clusters.md#kafka-versions-and-modes)): ZooKeeper-based clusters
 offer rebalancing, partition moves and leader elections, and in Enterprise the changes of
 replication factors, topic configs and broker configs.
+
+## Upgrades
+
+`rolling-upgrade`, on the **Upgrade** tab of a cluster, installs a Kafka release on every node of
+an agent or Docker cluster and restarts the nodes one at a time; Strimzi clusters get the release
+through their `Kafka` resource. `finalize-upgrade` raises `metadata.version` afterwards.
+
+**The release a cluster runs** comes from the agents: each reports the release of the Kafka
+process on its node. Brokers whose agent reports nothing, and the brokers of clusters without
+agents, count with the release their protocol versions tell, such as `4.3`; Strimzi clusters take
+the release of their `Kafka` resource. Upgrades do not reach brokers without an agent of the
+cluster, and the plan names them. The release in the cluster settings is the one that nodes added
+later get: a plan for a release that every node runs already only records it there.
+
+**The releases on offer** are the releases of the release list that are newer than what the nodes
+run. The tab offers those that the checks allow, proposes the newest of them, and for newer
+releases that it does not offer says what is wrong and what to do. The plan runs the same checks:
+
+| Check | Rule |
+| --- | --- |
+| Path | Any later release of the same line or of a later line, in one rolling upgrade. KRaft clusters reach Kafka 4.x from 3.3 on. ZooKeeper-based clusters reach 4.x only through 3.9.1 or later and the migration to KRaft, and clusters in migration are not upgraded. Brokerium does not downgrade: nodes on different releases, as after an interrupted upgrade, go to the newest of them or later. |
+| Java | The runtime that each agent reports: Kafka 3.x needs Java 11 or later, Kafka 4.x Java 17 or later. A runtime that the documentation of the line does not support, such as Java 21 for 3.8, is a warning. After installing another Java, restart `brokerium-agent`, which reads the Java version when it starts. |
+| `metadata.version` | Kafka 4.x needs 3.3-IV3 or later: finalize on the current release first. |
+| Release list | A release that the list lacks is a warning: if it does not exist, the download fails before any node restarts. |
+| Known defects | Warnings for defects of the target and of the running release, with the releases that fix them (below). |
+
+The table of Kafka lines behind these checks, 3.5 to 4.4, is part of each Brokerium release:
+
+| Line | Java (supported) | `inter.broker.protocol.version` | `metadata.version` after finalizing |
+| --- | --- | --- | --- |
+| 3.5, 3.6 | 11 and later (11, 17) | 3.5-IV2, 3.6-IV2 | 3.5-IV2, 3.6-IV2 |
+| 3.7, 3.8 | 11 and later (11, 17) | 3.7-IV4, 3.8-IV0 | 3.7-IV4, 3.8-IV0 |
+| 3.9 | 11 and later (11, 17, 21) | 3.9-IV0 | 3.9-IV0 |
+| 4.0, 4.1 | 17 and later (17, 21) | none: KRaft only | 4.0-IV3, 4.1-IV1 |
+| 4.2, 4.3, 4.4 | 17 and later (17, 21, 25) | none: KRaft only | 4.2-IV1, 4.3-IV0, 4.4-IV2 |
+
+Lines newer than the table are checked like the newest line of their major, with a warning; a new
+major needs a newer Brokerium.
+
+Known defects that plans warn about:
+
+| Defect | Releases | Fixed in | Matters for |
+| --- | --- | --- | --- |
+| [KAFKA-15353](https://issues.apache.org/jira/browse/KAFKA-15353): a retried AlterPartition request carries an empty ISR | 3.5.0, 3.5.1 | 3.5.2, 3.6.0 | the running release and the target |
+| [KAFKA-16583](https://issues.apache.org/jira/browse/KAFKA-16583): brokers upgraded to 3.7.0 fail to write the metadata image | 3.7.0 | 3.7.1, 3.8.0 | the target |
+| [KAFKA-16814](https://issues.apache.org/jira/browse/KAFKA-16814): a broker does not start without `partition.metadata` | 3.7.0 | 3.7.1, 3.8.0 | the target |
+| [KAFKA-16886](https://issues.apache.org/jira/browse/KAFKA-16886): partition reassignments fail after the upgrade to 3.7.0 | 3.7.0 | 3.7.1, 3.8.0 | the target |
+| [KAFKA-19192](https://issues.apache.org/jira/browse/KAFKA-19192): old `bootstrap.metadata` files cannot be read | 4.0.0 | 4.0.1, 4.1.0 | the target |
+| [KAFKA-20322](https://issues.apache.org/jira/browse/KAFKA-20322): transactions stay open while older brokers run | 4.2.0 | 4.2.1, 4.3.0 | the target |
+| [KAFKA-20732](https://issues.apache.org/jira/browse/KAFKA-20732): tiered storage deletes data within retention after a leader election | 3.9.x, 4.0.0 to 4.0.2, 4.1.0 to 4.1.2, 4.2.0 to 4.2.2, 4.3.0, 4.3.1 | 4.3.2, 4.4.0 (4.0.3, 4.1.3, 4.2.3 when released) | both, for brokers with `remote.log.storage.system.enable=true` |
+| [KAFKA-20979](https://issues.apache.org/jira/browse/KAFKA-20979): time index truncation is not flushed on clean shutdown | 4.1.0 to 4.3.1 | 4.3.2, 4.4.0 | both |
+
+**The release list** comes from the directory listing of the mirror in `BROKERIUM_KAFKA_MIRROR`
+when one is set ([internal mirror](install.md#kafka-releases-from-an-internal-mirror)), else, or
+when the mirror has no listing, from https://archive.apache.org/dist/kafka/. The server reads it
+when the Upgrade tab or a plan needs it and keeps it for a day; when neither answers, it uses the
+list of releases built into it. The tab names the source below the form.
+
+Through the API, `GET /api/v1/kafka-releases` returns the list and
+`GET /api/v1/clusters/<cluster id>/upgrade-targets` the releases the nodes run and the checks of
+every newer release, or of one with `?version=4.4.0` (see the [REST API](../../api/openapi.yaml)).
 
 The runbooks in [docs/runbooks](../runbooks/) show the same procedures with the Kafka CLI, and
 [test/e2e](../../test/e2e) runs every scenario against the lab.

@@ -15,7 +15,6 @@ import (
 	"net"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/brokerium/brokerium/internal/agentcfg"
@@ -23,6 +22,7 @@ import (
 	"github.com/brokerium/brokerium/internal/balancer"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/kafka"
+	"github.com/brokerium/brokerium/internal/kafkacompat"
 	"github.com/brokerium/brokerium/internal/ops"
 	"github.com/brokerium/brokerium/internal/provider/docker"
 	"github.com/brokerium/brokerium/internal/store"
@@ -51,6 +51,8 @@ type Manager struct {
 	Cfg      Config
 	// DockerClusters tells whether the server offers Docker clusters (ADR 0019).
 	DockerClusters *docker.Detector
+	// Releases lists the Kafka releases that upgrades offer; nil for the built-in list.
+	Releases *kafkacompat.Releases
 }
 
 var versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
@@ -328,7 +330,7 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 	}
 	rf := min(3, len(brokers))
 	s.ReplicationFactor, s.MinISR = rf, min(2, rf)
-	s = settingsOf(&store.Cluster{Settings: s.toMap()})
+	s = settingsOf(&store.Cluster{Provider: p.Cluster.Provider, Settings: s.toMap()})
 
 	var hosts, initial, static []string
 	for _, c := range voters {
@@ -1155,6 +1157,17 @@ func (m *Manager) planRestart(ctx context.Context, p *ops.Planner, raw json.RawM
 }
 
 func restartPlan(p *ops.Planner, mn managed, params restartParams) (*ops.Planned, error) {
+	steps, restarted, err := restartSteps(p, mn, params)
+	if err != nil {
+		return nil, err
+	}
+	return &ops.Planned{Doc: ops.PlanDoc{Summary: fmt.Sprintf("Restart %d node(s) one at a time, controllers first and the quorum leader last",
+		len(restarted)), Warnings: foreignWarnings(restarted)}, Steps: steps}, nil
+}
+
+// restartSteps restarts the nodes of params one at a time, each followed by a health gate, and
+// returns the steps with the nodes it restarts.
+func restartSteps(p *ops.Planner, mn managed, params restartParams) ([]ops.StepSpec, []*store.Node, error) {
 	only := map[int32]bool{}
 	for _, id := range params.NodeIDs {
 		only[id] = true
@@ -1173,12 +1186,11 @@ func restartPlan(p *ops.Planner, mn managed, params restartParams) (*ops.Planned
 		restarted = append(restarted, n)
 	}
 	if len(restarted) == 0 {
-		return nil, errors.New("no managed nodes to restart")
+		return nil, nil, errors.New("no managed nodes to restart")
 	}
 	steps = append(steps, ops.StepSpec{Name: "Elect preferred leaders", Kind: ops.KindElectPreferred, Args: ops.ReassignArgs{}})
 	steps = append(steps, syncSteps(p.Cluster, mn)...)
-	return &ops.Planned{Doc: ops.PlanDoc{Summary: fmt.Sprintf("Restart %d node(s) one at a time, controllers first and the quorum leader last",
-		len(restarted)), Warnings: foreignWarnings(restarted)}, Steps: steps}, nil
+	return steps, restarted, nil
 }
 
 type upgradeParams struct {
@@ -1199,31 +1211,6 @@ func compareVersions(a, b string) int {
 	}
 	return 0
 }
-
-// knownIssue is a Kafka defect that matters for node lifecycle operations, affecting versions
-// in [from, fixed). Sources: the Apache Kafka issue tracker and release notes.
-type knownIssue struct {
-	id, from, fixed, text string
-}
-
-var knownIssues = []knownIssue{
-	{"KAFKA-20979", "4.1.0", "4.3.2",
-		"time index truncation is not flushed on clean shutdown; retention may delete recent segments after a restart (no fix in 4.2.x)"},
-}
-
-// issuesOf returns the known issues of a Kafka version.
-func issuesOf(version string) []string {
-	var out []string
-	for _, i := range knownIssues {
-		if compareVersions(version, i.from) >= 0 && compareVersions(version, i.fixed) < 0 {
-			out = append(out, i.id+": "+i.text)
-		}
-	}
-	return out
-}
-
-// minJavaMajor is the oldest Java runtime Kafka 4.x brokers and controllers support.
-const minJavaMajor = 17
 
 // adopted reports whether the node's agent runs Kafka with an operator-owned configuration.
 func adopted(n *store.Node) bool {
@@ -1255,26 +1242,6 @@ func olderNodes(p *ops.Planner, mn managed, version string) []string {
 	return out
 }
 
-// javaMajor returns the Java feature release reported by the node's agent, 0 when unknown.
-// Old runtimes report "1.8.0_402", newer ones "21.0.8".
-func javaMajor(n *store.Node) int {
-	var st struct {
-		JavaVersion string `json:"javaVersion"`
-	}
-	if json.Unmarshal(n.Status, &st) != nil || st.JavaVersion == "" {
-		return 0
-	}
-	parts := strings.SplitN(st.JavaVersion, ".", 3)
-	major, err := strconv.Atoi(strings.TrimSuffix(parts[0], "-ea"))
-	if err != nil {
-		return 0
-	}
-	if major == 1 && len(parts) > 1 {
-		major, _ = strconv.Atoi(parts[1])
-	}
-	return major
-}
-
 func (m *Manager) planUpgrade(ctx context.Context, p *ops.Planner, raw json.RawMessage) (*ops.Planned, error) {
 	params, err := parse[upgradeParams](raw)
 	if err != nil {
@@ -1290,34 +1257,38 @@ func (m *Manager) planUpgrade(ctx context.Context, p *ops.Planner, raw json.RawM
 	if err != nil {
 		return nil, err
 	}
-	return upgradePlan(p, mn, params)
+	return upgradePlan(p, mn, params, m.kafkaReleases(ctx))
 }
 
-func upgradePlan(p *ops.Planner, mn managed, params upgradeParams) (*ops.Planned, error) {
-	s := settingsOf(p.Cluster)
-	if compareVersions(params.Version, s.KafkaVersion) <= 0 {
-		return nil, fmt.Errorf("target %s is not newer than the current version %s", params.Version, s.KafkaVersion)
-	}
-	if compareVersions(params.Version, "4.0.0") >= 0 && compareVersions(s.KafkaVersion, "3.3.0") < 0 {
-		return nil, errors.New("kafka 4.x requires upgrading from 3.3 or later (upgrade to 3.9 first)")
+// upgradePlan upgrades the managed nodes from the releases that they run, as their agents report
+// them, to the release of params, when the compatibility table allows it.
+func upgradePlan(p *ops.Planner, mn managed, params upgradeParams, releases kafkacompat.ReleaseList) (*ops.Planned, error) {
+	target, ok := kafkacompat.ParseVersion(params.Version)
+	if !ok {
+		return nil, fmt.Errorf("invalid version %q", params.Version)
 	}
 	nodes := orderedNodes(mn, p.View.Health.QuorumLeader)
 	if len(nodes) == 0 {
 		return nil, errors.New("no managed nodes")
 	}
-	doc := ops.PlanDoc{Summary: fmt.Sprintf("Upgrade %d node(s) from Kafka %s to %s one at a time (controllers first, quorum leader last)",
-		len(nodes), s.KafkaVersion, params.Version), Warnings: []string{}, Details: map[string]any{"from": s.KafkaVersion, "to": params.Version}}
-	for _, bug := range issuesOf(params.Version) {
-		doc.Warnings = append(doc.Warnings, "target "+params.Version+" has "+bug+"; prefer 4.3.2 or later")
-	}
-	for _, bug := range issuesOf(s.KafkaVersion) {
-		doc.Warnings = append(doc.Warnings, "the current version "+s.KafkaVersion+" has "+bug+"; the restarts of this upgrade are exposed to it")
-	}
-	for _, n := range nodes {
-		if major := javaMajor(n); major > 0 && major < minJavaMajor {
-			return nil, fmt.Errorf("%s runs Java %d; Kafka 4.x needs Java %d or later", n.Name, major, minJavaMajor)
+	u := newUpgradeCluster(p.View, mn, releases)
+	current, check := u.current(), u.check(target)
+	s := settingsOf(p.Cluster)
+	if !check.Allowed {
+		if u.runs(target) && s.KafkaVersion != params.Version {
+			return recordVersionPlan(s, params.Version), nil
 		}
+		return nil, fmt.Errorf("cannot upgrade to %s: %s", params.Version, strings.Join(check.Problems, "; "))
 	}
+	from := versionText(current)
+	doc := ops.PlanDoc{Summary: fmt.Sprintf("Upgrade %d node(s) from Kafka %s to %s one at a time (controllers first, quorum leader last)",
+		len(nodes), from, params.Version), Warnings: u.warnings(check, target),
+		Details: map[string]any{"from": from, "to": params.Version, "versions": releasesOf(current.Nodes)}}
+	if again := onTarget(current.Nodes, target); len(again) > 0 {
+		doc.Warnings = append(doc.Warnings, fmt.Sprintf("%s %s %s already and %s restarted again", kafkacompat.List(again),
+			verb(again, "runs", "run"), params.Version, verb(again, "is", "are")))
+	}
+	doc.Warnings = append(doc.Warnings, current.Notes...)
 	doc.Warnings = append(doc.Warnings, foreignWarnings(nodes)...)
 	doc.Warnings = append(doc.Warnings, "metadata.version stays at the old level until you run finalize-upgrade; you can still roll back binaries before that")
 	steps := []ops.StepSpec{{Name: "Check cluster health", Kind: ops.KindHealthGate, Args: ops.HealthGateArgs{}}}

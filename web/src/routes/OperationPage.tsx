@@ -294,14 +294,14 @@ export default function OperationPage() {
           <Title order={4} mb="sm">
             Plan
           </Title>
-          <PlanPreview plan={op.plan} irreversible={irreversible} />
+          <PlanPreview plan={op.plan} irreversible={irreversible} type={op.type} />
         </Paper>
       ) : (
         <Accordion variant="contained" radius="md">
           <Accordion.Item value="plan">
             <Accordion.Control>Plan</Accordion.Control>
             <Accordion.Panel>
-              <PlanPreview plan={op.plan} irreversible={irreversible} />
+              <PlanPreview plan={op.plan} irreversible={irreversible} type={op.type} />
             </Accordion.Panel>
           </Accordion.Item>
           {hasContent(op.params) && (

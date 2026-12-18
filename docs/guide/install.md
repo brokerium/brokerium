@@ -157,7 +157,7 @@ the sidebar. The lab node image of Docker clusters also keeps the `LICENSE`, `NO
 | `BROKERIUM_AGENT_INSECURE_ENDPOINT` | none | `host:port` agents of the insecure transport dial, usually the proxy. |
 | `BROKERIUM_AGENT_INSECURE_TLS` | `system` | How those agents connect to the proxy: `system` (TLS verified against the system CAs), `skip-verify` or `none` (plaintext). |
 | `BROKERIUM_AGENT_CERT_LIFETIME` | `8760h` (one year) | Lifetime of agent certificates and the gateway certificate; they are renewed after two thirds of it. At least `1m`. |
-| `BROKERIUM_KAFKA_MIRROR` | none | Base URL of a mirror of the Kafka releases that agents try before the Apache mirrors, for example `https://artifacts.example.com/kafka` ([details](#kafka-releases-from-an-internal-mirror)). |
+| `BROKERIUM_KAFKA_MIRROR` | none | Base URL of a mirror of the Kafka releases that agents try before the Apache mirrors, for example `https://artifacts.example.com/kafka`; the server reads the releases that upgrades offer from its listing ([details](#kafka-releases-from-an-internal-mirror)). |
 | `BROKERIUM_SECURE_COOKIES` | `false` | Set `true` behind HTTPS. |
 | `BROKERIUM_SNAPSHOT_INTERVAL` | `15s` | How often clusters are polled. |
 | `BROKERIUM_DOCKER_PROVIDER` | `auto` | Docker clusters: `auto` offers them only in the [Docker installation](#docker-clusters) (a Docker container outside Kubernetes that reaches the Docker API), `on` always (development with the server on the Docker host), `off` never. The Helm chart sets `off`. |
@@ -503,6 +503,12 @@ server. Hosts therefore still need HTTPS access to one of these two hosts, direc
 `HTTPS_PROXY`; the checksum files are small. An archive with another checksum fails the step.
 When the mirror answers with an error or sends no data for a minute, the agent moves on to the
 Apache mirrors.
+
+The server reads the list of releases that upgrades offer from the directory listing at
+`<mirror>/`, such as the `autoindex` page of nginx or the listing of a repository manager, and keeps
+it for a day ([upgrades](operations.md#upgrades)). Without a mirror, or when the mirror has no
+listing, it reads https://archive.apache.org/dist/kafka/; when neither answers, it uses the list of
+releases built into it, so offline installations need no access for it.
 
 Artifacts that features install next to Kafka, such as the Prometheus JMX exporter javaagent, come
 from the same mirror first, as `<mirror>/<kind>/<version>/<file>`, then from their publisher:

@@ -101,6 +101,8 @@ function ClusterDefaultsDrawer({ clusterId, opened, onClose }: { clusterId: stri
         {defaults.error && <QueryError error={defaults.error} onRetry={() => void defaults.refetch()} />}
         {defaults.data && (
           <ConfigTable
+            clusterId={clusterId}
+            scope="broker"
             configs={defaults.data.configs}
             overrideSource={CLUSTER_DEFAULT_SOURCE}
             editable={editable}

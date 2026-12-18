@@ -11,8 +11,10 @@ import type {
   GroupAction,
   NavExtension,
   OverviewColumn,
+  PlanView,
   TopicAction,
   TopicTab,
+  UseConfigCatalog,
 } from '../lib/edition';
 
 export const dashboardEdition: DashboardEdition = { edition: 'community' };
@@ -32,3 +34,7 @@ export const topicTabs: TopicTab[] = [];
 export const groupActions: GroupAction[] = [];
 
 export const brokersTabActions: BrokersTabAction[] = [];
+
+export const planViews: PlanView[] = [];
+
+export const useConfigCatalog: UseConfigCatalog = () => undefined;

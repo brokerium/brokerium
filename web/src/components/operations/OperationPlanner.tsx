@@ -69,6 +69,11 @@ export function OperationPlannerProvider({ clusterId, clusterName, capabilities,
 
   const plan = useCallback<Planner['plan']>((type, params, options) => planNamed(type, params, options), [planNamed]);
 
+  const review = useCallback<Planner['review']>((op) => {
+    setTyped('');
+    setOperation(op);
+  }, []);
+
   const availability = useCallback(
     (type: OperationTypeName) => withRole(operationAvailability(type, capabilities, types), user?.role),
     [capabilities, types, user?.role],
@@ -80,8 +85,8 @@ export function OperationPlannerProvider({ clusterId, clusterName, capabilities,
   );
 
   const planner = useMemo<Planner>(
-    () => ({ plan, planNamed, pendingKey, availability, namedAvailability }),
-    [plan, planNamed, pendingKey, availability, namedAvailability],
+    () => ({ plan, planNamed, review, pendingKey, availability, namedAvailability }),
+    [plan, planNamed, review, pendingKey, availability, namedAvailability],
   );
 
   const irreversible = Boolean(operation && (operation.irreversible || operation.plan?.irreversible));
@@ -136,7 +141,7 @@ export function OperationPlannerProvider({ clusterId, clusterName, capabilities,
               Dry run for cluster <b>{clusterName}</b>. Nothing changes until you confirm. Every step runs behind the
               health gate and can be paused or cancelled.
             </Text>
-            <PlanPreview plan={operation.plan} irreversible={irreversible} />
+            <PlanPreview plan={operation.plan} irreversible={irreversible} type={operation.type} />
             {irreversible && (
               <TextInput
                 label={

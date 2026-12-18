@@ -24,7 +24,7 @@ features behave correctly and safely.
 | Message tools | Delete records and empty topics, search, export and copy messages ([Topics and messages](messages.md)). |
 | Monitoring | Charts of broker, topic and JVM metrics from your Prometheus on every cluster, and a Prometheus endpoint with the health, lag and traffic of all clusters ([Monitoring](monitoring.md)). |
 | Problems | Rules that find risks in the replication, the placement, the broker settings, versions and listeners of clusters, with explanations and planned fixes such as changing the replication factor ([Problems](problems.md)). |
-| Configuration | Consumer group tools: delete committed offsets, reset several topics at once, also by a shift or a duration; cluster-wide dynamic broker defaults; preferred leader election for one topic ([Consumer groups and broker configs](groups-and-configs.md)). |
+| Configuration | The Kafka configuration of a cluster with the defaults and documentation of its release, checked against the catalog of the release and changed through plans: dynamic keys without a restart, static keys and the heap with a rolling restart; defaults and documentation in the configuration tables of brokers and topics ([Kafka configuration](configuration.md)). Consumer group tools: delete committed offsets, reset several topics at once, also by a shift or a duration; cluster-wide dynamic broker defaults; preferred leader election for one topic ([Consumer groups and broker configs](groups-and-configs.md)). |
 
 The **License** page of the dashboard lists these features in both editions and shows which ones
 the license covers.
@@ -33,7 +33,7 @@ Planned for the next releases:
 
 | Release | Features |
 | --- | --- |
-| 0.5.0 | Configuration of clusters with the defaults of each Kafka version, paths, listeners, ports, TLS and SASL for created clusters, takeover of existing nodes, the JMX exporter. |
+| 0.5.0 | Paths, listeners, ports, TLS and SASL for created clusters, takeover of existing nodes, the JMX exporter. |
 | 0.6.0 | ZooKeeper-based clusters: adoption, upgrades with hints and the migration to KRaft. |
 
 ## Install Brokerium Enterprise

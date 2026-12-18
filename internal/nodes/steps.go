@@ -433,7 +433,12 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := m.Store.GetKafkaConfiguration(ctx, x.Cluster.ID)
+	if err != nil {
+		return nil, err
+	}
 	props := renderProperties(s, docker, a.Role, host, dirs, a.NodeID, a.Rack, kind, quorum)
+	configure(props, valuesFor(cfg, a.Role, a.NodeID))
 	heap := s.BrokerHeap
 	if a.Role == RoleController {
 		heap = s.ControllerHeap
@@ -446,7 +451,8 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 		Properties: props, HeapOpts: heap, Logging: boundedLogs, LogDir: dirs.logs}}}, time.Minute); err != nil {
 		return nil, err
 	}
-	detail := map[string]any{"quorumKind": kind, "quorum": quorum, "advertisedHost": host, "dataDir": props["log.dirs"]}
+	detail := map[string]any{"quorumKind": kind, "quorum": quorum, "advertisedHost": host, "dataDir": props["log.dirs"],
+		"configurationRevision": cfg.Revision}
 	if dirs.metadata != "" {
 		detail["metadataDir"] = dirs.metadata
 	}

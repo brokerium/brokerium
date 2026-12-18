@@ -2,12 +2,13 @@
 
 import type { ApiErrorBody } from './types';
 
-/** Error thrown for non-2xx responses. */
+/** Error thrown for non-2xx responses; body is the whole response, for errors with more fields. */
 export class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,
     message: string,
+    public body?: unknown,
   ) {
     super(message);
   }
@@ -42,7 +43,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const data = text ? JSON.parse(text) : undefined;
   if (!res.ok) {
     const err = (data as ApiErrorBody | undefined)?.error;
-    throw new ApiError(res.status, err?.code ?? 'http_error', err?.message ?? res.statusText);
+    throw new ApiError(res.status, err?.code ?? 'http_error', err?.message ?? res.statusText, data);
   }
   return data as T;
 }

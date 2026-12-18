@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/brokerium/brokerium/internal/kafkacompat"
 	"github.com/brokerium/brokerium/internal/store"
 	agentv1 "github.com/brokerium/brokerium/proto/brokerium/agent/v1"
 )
@@ -94,7 +95,7 @@ func TestForeignKafkaWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upgrade, err := upgradePlan(p, f.managed("c1"), upgradeParams{Version: "4.4.0"})
+	upgrade, err := upgradePlan(p, f.managed("c1"), upgradeParams{Version: "4.4.0"}, kafkacompat.Builtin())
 	if err != nil {
 		t.Fatal(err)
 	}

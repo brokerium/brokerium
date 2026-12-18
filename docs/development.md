@@ -11,6 +11,7 @@ rules are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 | `cmd/brokerium-agent` | Agent entrypoint (runs on Kafka hosts or as lab node PID 1) |
 | `internal/kafka` | franz-go client factory, KRaft wrappers over `kmsg`, direct controller access, cluster snapshots |
 | `internal/kafkaconfig` | Catalog of the broker and topic keys of each supported Kafka minor release, generated data in `catalog/` |
+| `internal/kafkacompat` | Compatibility table of the Kafka release lines (Java, protocol and metadata versions, upgrade paths, known defects) and the list of Kafka releases |
 | `internal/cluster` | Cluster registry, connection profiles, capabilities, health evaluation |
 | `internal/metrics` | Agentless sampler: log dir sizes and offsets to rates |
 | `internal/balancer` | Pure rebalancing planner (no I/O, deterministic) |
@@ -225,6 +226,27 @@ throttles of reassignments (`leader.replication.throttled.rate`,
 `follower.replication.throttled.rate`, `replica.alter.log.dirs.io.max.bytes.per.second`) are in
 the documentation from 4.3, but Kafka reports them only once they are set and the operations
 engine owns them, so they are not in the catalog.
+
+## Kafka compatibility table
+
+`internal/kafkacompat` holds what upgrades check ([ADR 0029](adr/0029-zookeeper-clusters.md)): per
+release line the Java runtimes, `inter.broker.protocol.version` and `metadata.version`, the upgrade
+paths, the known defects that plans warn about, and the built-in list of releases for servers that
+reach neither the mirror nor the archive. A test compares the lines with the configuration
+catalogs and the metadata versions with the names of `internal/cluster`.
+
+With a new Kafka release:
+
+1. Add the release to `builtin` in `releases.go`.
+2. For a new line, add it to `lines` in `kafkacompat.go`: the Java runtimes from
+   `https://kafka.apache.org/<line without the dot>/operations/java-version/`, and
+   `LATEST_PRODUCTION` and `MINIMUM_VERSION` from
+   `server-common/src/main/java/org/apache/kafka/server/common/MetadataVersion.java` of the
+   release, with the name of a new level in `internal/cluster/health.go`. Read the upgrade notes of
+   the line for new path rules, and add the catalog of the line (above).
+3. Look up defects that the release fixes or brings in the notable changes of the upgrade notes and
+   in the issue tracker, and add or close their spans in `defects.go`.
+4. Run `go test ./internal/kafkacompat/ ./internal/nodes/`.
 
 ## Releases
 
