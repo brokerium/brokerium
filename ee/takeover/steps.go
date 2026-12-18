@@ -19,8 +19,9 @@ import (
 // ErrChanged refuses a takeover whose plan no longer matches the cluster.
 var ErrChanged = errors.New("the cluster changed")
 
-// stepImport saves the settings, the configuration, the advertised hosts and the JMX exporter that
-// the import produced, unless the configuration changed after planning.
+// stepImport saves the JMX exporter, the advertised hosts, the settings and the configuration that
+// the import produced, unless the configuration changed after planning. Adopted nodes do not use
+// them before they are switched.
 func (s *Service) stepImport(ctx context.Context, x *ops.Exec, raw json.RawMessage) (any, error) {
 	var a importArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -32,18 +33,9 @@ func (s *Service) stepImport(ctx context.Context, x *ops.Exec, raw json.RawMessa
 	}
 	cfg := a.Configuration
 	cfg.ClusterID, cfg.UpdatedBy = x.Cluster.ID, x.Op.CreatedBy
-	switch {
-	case stored.Revision == a.Revision+1 && maps.Equal(stored.Cluster, cfg.Cluster) && sameNodes(stored.Brokers, cfg.Brokers):
-		// The step ran before the server restarted.
-	case stored.Revision != a.Revision:
+	saved := stored.Revision == a.Revision+1 && maps.Equal(stored.Cluster, cfg.Cluster) && sameNodes(stored.Brokers, cfg.Brokers)
+	if !saved && stored.Revision != a.Revision {
 		return nil, fmt.Errorf("%w: its configuration was saved after this plan was made; plan the takeover again", ErrChanged)
-	default:
-		if err := s.Store.SaveKafkaConfiguration(ctx, cfg, a.Revision, a.Settings); err != nil {
-			if errors.Is(err, store.ErrConflict) {
-				return nil, fmt.Errorf("%w: its configuration was saved after this plan was made; plan the takeover again", ErrChanged)
-			}
-			return nil, err
-		}
 	}
 	for id, host := range a.Hosts {
 		n, err := s.Store.GetNode(ctx, id)
@@ -63,6 +55,15 @@ func (s *Service) stepImport(ctx context.Context, x *ops.Exec, raw json.RawMessa
 				return nil, err
 			}
 		} else if err != nil {
+			return nil, err
+		}
+	}
+	// A saved configuration means that the step ran before the server restarted.
+	if !saved {
+		if err := s.Store.SaveKafkaConfiguration(ctx, cfg, a.Revision, a.Settings); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				return nil, fmt.Errorf("%w: its configuration was saved after this plan was made; plan the takeover again", ErrChanged)
+			}
 			return nil, err
 		}
 	}

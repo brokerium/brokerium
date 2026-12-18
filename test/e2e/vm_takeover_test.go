@@ -46,7 +46,8 @@ func download(t *testing.T, url, name string) string {
 // hosts as combined nodes.
 func operatorKafka(t *testing.T, host string, id int, clusterID, release, exporter string) {
 	t.Helper()
-	for _, f := range [][2]string{{release, "/tmp/kafka.tgz"}, {exporter, "/tmp/jmx_prometheus_javaagent.jar"}} {
+	// systemd of the hosts mounts a tmpfs on /tmp, so the files go to /opt.
+	for _, f := range [][2]string{{release, "/opt/kafka.tgz"}, {exporter, "/opt/jmx_prometheus_javaagent.jar"}} {
 		if out, err := exec.Command("docker", "cp", f[0], host+":"+f[1]).CombinedOutput(); err != nil {
 			t.Fatalf("copying %s to %s: %v %s", f[0], host, err, out)
 		}
@@ -58,8 +59,8 @@ func operatorKafka(t *testing.T, host string, id int, clusterID, release, export
 	voters := "1@vm-takeover-1:9093,2@vm-takeover-2:9093,3@vm-takeover-3:9093"
 	script := fmt.Sprintf(`set -eu
 id kafka >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/kafka --shell /usr/sbin/nologin kafka
-rm -rf /opt/kafka /opt/kafka_2.13-%[1]s && tar -xzf /tmp/kafka.tgz -C /opt && mv /opt/kafka_2.13-%[1]s /opt/kafka
-mkdir -p /opt/jmx /etc/kafka /var/lib/kafka-data && mv /tmp/jmx_prometheus_javaagent.jar /opt/jmx/jmx_prometheus_javaagent-%[6]s.jar
+rm -rf /opt/kafka /opt/kafka_2.13-%[1]s && tar -xzf /opt/kafka.tgz -C /opt && mv /opt/kafka_2.13-%[1]s /opt/kafka
+mkdir -p /opt/jmx /etc/kafka /var/lib/kafka-data && mv /opt/jmx_prometheus_javaagent.jar /opt/jmx/jmx_prometheus_javaagent-%[6]s.jar
 printf 'rules:\n- pattern: ".*"\n' > /opt/jmx/kafka.yml
 cat > /etc/kafka/server.properties <<EOF
 # Installed by hand

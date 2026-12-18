@@ -214,8 +214,8 @@ func TestExporterOf(t *testing.T) {
 		port  int
 		bind  string
 	}{
-		{"-javaagent:/opt/jmx/jmx_prometheus_javaagent-0.20.0.jar=7071:/etc/kafka/jmx.yml", 7071, ""},
-		{"-javaagent:/opt/jmx/jmx_prometheus_javaagent-1.0.1.jar=0.0.0.0:7072:/etc/kafka/jmx.yml", 7072, ""},
+		{"-javaagent:/opt/jmx/jmx_prometheus_javaagent-0.20.0.jar=7071:/etc/kafka/jmx.yml", 7071, store.ExporterBindAll},
+		{"-javaagent:/opt/jmx/jmx_prometheus_javaagent-1.0.1.jar=0.0.0.0:7072:/etc/kafka/jmx.yml", 7072, store.ExporterBindAll},
 		{"-javaagent:jmx_prometheus_javaagent.jar=10.0.0.2:7073:/etc/kafka/jmx.yml", 7073, store.ExporterBindNode},
 		{"-javaagent:/opt/newrelic/newrelic.jar", 0, ""},
 		{"-javaagent:/opt/jmx/jmx_prometheus_javaagent-0.20.0.jar=/etc/kafka/jmx.yml", 0, ""},

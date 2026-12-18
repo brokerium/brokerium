@@ -289,7 +289,7 @@ func exporterOf(n *store.Node, agents []string, warn func(string)) *store.JMXExp
 			warn(fmt.Sprintf("the JMX exporter of %s has no port in %s and is not kept", n.Name, a))
 			continue
 		}
-		e := &store.JMXExporter{ClusterID: cmp.Or(ptrValue(n.ClusterID), ""), Version: nodes.JMXExporter.Version, Port: p}
+		e := &store.JMXExporter{ClusterID: ptrValue(n.ClusterID), Version: nodes.JMXExporter.Version, Port: p, Bind: store.ExporterBindAll}
 		if host != "" && host != "0.0.0.0" {
 			e.Bind = store.ExporterBindNode
 		}
