@@ -3,12 +3,12 @@
 // Exports of the edition module @ee: src/ee in Enterprise builds (VITE_EDITION=enterprise),
 // src/ee-community otherwise. Both modules export dashboardEdition, enterpriseRoutes,
 // navExtensions, clusterTabs, overviewColumns, topicActions, topicTabs, groupActions,
-// brokersTabActions, planViews, useConfigCatalog, useNewClusterSettings and useHostPathSettings
-// with these types.
+// brokersTabActions, securityPanels, planViews, useConfigCatalog, useNewClusterSettings and
+// useHostPathSettings with these types.
 
 import type { ComponentType, ReactNode } from 'react';
 
-import type { Edition, GroupDetail, HostPaths, OperationParams, OperationPlan } from '../api/types';
+import type { Cluster, Edition, GroupDetail, HostPaths, NodeRole, OperationParams, OperationPlan } from '../api/types';
 
 /** The edition the dashboard was built for. */
 export interface DashboardEdition {
@@ -80,7 +80,19 @@ export interface BrokersTabAction {
   Component: ComponentType<{ clusterId: string }>;
 }
 
-/** Shows the plan of an Enterprise operation type in the plan preview, above its details. */
+/** A panel of an Enterprise feature in the Security tab of a cluster, after the panels of Community. */
+export interface SecurityPanel {
+  /** Id of the Enterprise feature that the license must cover. */
+  feature: string;
+  value: string;
+  label: string;
+  icon: ComponentType<{ size?: number }>;
+  /** Whether the panel belongs to the Security tab of a cluster. */
+  applies: (cluster: Cluster) => boolean;
+  Component: ComponentType<{ clusterId: string }>;
+}
+
+/** Shows the plan of an Enterprise operation type in the plan preview, above its details; every view of the type is shown. */
 export interface PlanView {
   /** The operation type. */
   type: string;
@@ -105,6 +117,16 @@ export type ConfigScope = 'broker' | 'topic';
  */
 export type UseConfigCatalog = (clusterId: string, scope: ConfigScope) => ReadonlyMap<string, ConfigKeyInfo> | undefined;
 
+/** A host that the form that creates an agent cluster chose for a node. */
+export interface NewClusterHost {
+  /** Id of the agent node. */
+  node: string;
+  name: string;
+  role: NodeRole;
+  /** The addresses that its agent reports, which listeners can bind to besides 0.0.0.0. */
+  addresses: string[];
+}
+
 /** The cluster that a creation form plans, as the settings of Enterprise features in the form see it. */
 export interface NewClusterShape {
   provider: 'docker' | 'agent';
@@ -112,10 +134,15 @@ export interface NewClusterShape {
   version: string | null;
   /** Brokers and combined nodes; 0 while the form has none. */
   brokers: number;
+  /** Agent clusters: the chosen hosts in the order of the form. */
+  hosts?: NewClusterHost[];
 }
 
 /** The parameters of bootstrap-cluster that Enterprise features set. */
-export type NewClusterParams = Pick<OperationParams['bootstrap-cluster'], 'configuration' | 'kafkaClusterId'>;
+export type NewClusterParams = Pick<
+  OperationParams['bootstrap-cluster'],
+  'configuration' | 'kafkaClusterId' | 'listeners' | 'security'
+>;
 
 /** What Enterprise features add to the forms that create Docker and agent clusters. */
 export interface NewClusterSettings {
@@ -126,6 +153,10 @@ export interface NewClusterSettings {
   error?: string;
   /** Shows the values that the server refused when planning failed. */
   planFailed: (error: unknown) => void;
+  /** Uploads what the parameters refer to, such as passwords, for the registered cluster before it is planned. */
+  prepare?: (clusterId: string) => Promise<void>;
+  /** Whether a client listener of the new cluster authenticates its clients; the forms warn when none does. */
+  authenticates?: boolean;
 }
 
 /** Hook of the forms that create Docker and agent clusters; every render of a form calls it. */

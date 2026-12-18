@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Brokerium-Commercial
 
-import { Alert, Badge, Button, Group, Paper, SegmentedControl, Stack, Table, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Group, Paper, SegmentedControl, Stack, Table, Text, TextInput, Title } from '@mantine/core';
 import { IconAlertTriangle, IconArrowBackUp, IconDeviceFloppy, IconInfoCircle, IconRefresh } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
@@ -33,6 +33,7 @@ import {
   formErrors,
   formFromDesired,
   type HeapForm,
+  type LoggingForm,
   problemsByField,
   problemsOf,
   sentence,
@@ -121,6 +122,10 @@ function ConfigurationEditor({ clusterId, view }: EditorProps) {
   const setHeap = (field: HeapField, heap: HeapForm) => {
     setForm((f) => ({ ...f, [field]: heap }));
     setServerProblems((p) => without(p, field));
+  };
+  const setLogging = (logging: LoggingForm) => {
+    setForm((f) => ({ ...f, logging }));
+    setServerProblems((p) => without(p, 'logging'));
   };
 
   const submit = () => {
@@ -264,6 +269,7 @@ function ConfigurationEditor({ clusterId, view }: EditorProps) {
             </Section>
           ))}
           <HeapSection view={view} form={form} editable={editable} errors={errors} onChange={setHeap} />
+          <LoggingSection view={view} form={form} editable={editable} errors={errors} onChange={setLogging} />
           <PathsSection view={view} />
           <ListenersSection view={view} />
         </>
@@ -311,6 +317,80 @@ function HeapSection({ view, form, editable, errors, onChange }: HeapSectionProp
         errors={errors}
         onChange={onChange}
       />
+    </Section>
+  );
+}
+
+interface LoggingSectionProps {
+  view: ConfigurationView;
+  form: ConfigurationForm;
+  editable: Availability;
+  errors: Record<string, string>;
+  onChange: (logging: LoggingForm) => void;
+}
+
+/** The limits of the Kafka application logs and what the agent of every node applies. */
+function LoggingSection({ view, form, editable, errors, onChange }: LoggingSectionProps) {
+  const disabled = !editable.allowed || !view.static.allowed;
+  const reason = disabled ? (editable.allowed ? view.static.reason : editable.reason) : undefined;
+  const nodes = view.paths.filter((p) => p.node);
+  const fields: { field: keyof LoggingForm; label: string; fallback: number }[] = [
+    { field: 'maxAgeDays', label: 'Days to keep rolled files', fallback: view.defaultLogging.maxAgeDays },
+    { field: 'maxFiles', label: 'Rolled files to keep of each log', fallback: view.defaultLogging.maxFiles },
+  ];
+  return (
+    <Section
+      title="Kafka logs"
+      description="The rolled files of server.log, controller.log, state-change.log and the other Kafka logs on the nodes Brokerium runs. A change restarts the nodes on Kafka 4 one at a time, because log4j2 reads the limits when Kafka starts; the agents of nodes on Kafka 3 delete the rolled files themselves and apply it without a restart."
+    >
+      <Stack gap="xs">
+        <Group align="flex-start">
+          {fields.map((f) => (
+            <TextInput
+              key={f.field}
+              size="xs"
+              w={220}
+              label={f.label}
+              inputMode="numeric"
+              value={form.logging[f.field]}
+              placeholder={String(f.fallback)}
+              description={`default ${f.fallback}`}
+              disabled={disabled}
+              title={reason}
+              onChange={(e) => onChange({ ...form.logging, [f.field]: e.currentTarget.value })}
+            />
+          ))}
+        </Group>
+        {errors.logging && (
+          <Text size="xs" c="red">
+            {errors.logging}
+          </Text>
+        )}
+        {nodes.length > 0 && (
+          <Table verticalSpacing={4} maw={560}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Node</Table.Th>
+                <Table.Th>Applied by its agent</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {nodes.map((p) => (
+                <Table.Tr key={p.nodeId}>
+                  <Table.Td>{p.node}</Table.Td>
+                  <Table.Td>
+                    <Text size="sm" c={p.logging ? undefined : 'dimmed'}>
+                      {p.logging
+                        ? `${p.logging.maxAgeDays} days, ${p.logging.maxFiles} rolled files of each log`
+                        : 'the logging configuration of the Kafka release'}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+      </Stack>
     </Section>
   );
 }

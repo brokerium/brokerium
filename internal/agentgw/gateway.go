@@ -455,7 +455,7 @@ func HostFactsJSON(f *agentv1.HostFacts) json.RawMessage {
 		"netCoreWmemMax": f.GetNetCoreWmemMax(), "vmMaxMapCount": f.GetVmMaxMapCount(), "vmSwappiness": f.GetVmSwappiness(),
 		"kafkaOpenFilesLimit": f.GetKafkaOpenFilesLimit(), "kafkaProcessesLimit": f.GetKafkaProcessesLimit(),
 		"kafkaUnitEnabled": f.GetKafkaUnitEnabled(), "kafkaJars": nonNil(f.GetKafkaJars()), "logDirBytes": f.GetLogDirBytes(),
-		"logDirFiles": f.GetLogDirFiles(),
+		"logDirFiles": f.GetLogDirFiles(), "addresses": nonNil(f.GetAddresses()),
 	})
 	return raw
 }

@@ -89,7 +89,14 @@ export function CreateAgentClusterForm({ onCancel, onDone }: CreateAgentClusterF
   const brokers = chosen.filter((h) => isBroker(h.role)).length;
   const nameError = name !== '' && !CLUSTER_NAME_PATTERN.test(name) ? 'Lowercase letters, digits and dashes' : undefined;
   const versionError = newClusterVersionError(version, defaultVersion);
-  const settings = useNewClusterSettings({ provider: 'agent', version: versionError ? null : version.trim(), brokers });
+  const settings = useNewClusterSettings({
+    provider: 'agent',
+    version: versionError ? null : version.trim(),
+    brokers,
+    hosts: chosen.flatMap((h) =>
+      h.role === 'unused' ? [] : [{ node: h.node.id, name: h.node.name, role: h.role, addresses: h.node.hostFacts?.addresses ?? [] }],
+    ),
+  });
   const valid = name !== '' && !nameError && !versionError && check.errors.length === 0 && !settings.error;
 
   const edit = (id: string, change: HostEdit) => setEdits((all) => ({ ...all, [id]: { ...all[id], ...change } }));
@@ -109,7 +116,12 @@ export function CreateAgentClusterForm({ onCancel, onDone }: CreateAgentClusterF
       setSaving(false);
     }
     create.mutate(
-      { name, provider: 'agent', params: { version: version.trim(), quorum, nodes: bootstrapNodes(hosts), ...settings.params } },
+      {
+        name,
+        provider: 'agent',
+        params: { version: version.trim(), quorum, nodes: bootstrapNodes(hosts), ...settings.params },
+        prepare: settings.prepare,
+      },
       { onSuccess: setPlanned, onError: settings.planFailed },
     );
   };
@@ -275,14 +287,16 @@ export function CreateAgentClusterForm({ onCancel, onDone }: CreateAgentClusterF
           {KAFKA_20979_WARNING}
         </Alert>
       )}
-      <Alert color="blue" variant="light" icon={<IconLockOpen size={18} />} title="Clients connect without authentication">
-        The cluster listens in PLAINTEXT, so every client connects as User:ANONYMOUS, which is a super user: clients
-        can do anything, including deleting topics, and ACLs do not restrict them. Keep its hosts on a network you
-        trust.{' '}
-        <Anchor href={SECURITY_DOCS} target="_blank" rel="noreferrer" size="sm">
-          Security of created clusters
-        </Anchor>
-      </Alert>
+      {!settings.authenticates && (
+        <Alert color="blue" variant="light" icon={<IconLockOpen size={18} />} title="Clients connect without authentication">
+          The cluster listens in PLAINTEXT, so every client connects as User:ANONYMOUS, which is a super user: clients
+          can do anything, including deleting topics, and ACLs do not restrict them. Keep its hosts on a network you
+          trust.{' '}
+          <Anchor href={SECURITY_DOCS} target="_blank" rel="noreferrer" size="sm">
+            Security of created clusters
+          </Anchor>
+        </Alert>
+      )}
       <Group justify="flex-end">
         <Button variant="default" onClick={onCancel}>
           Cancel

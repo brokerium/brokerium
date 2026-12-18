@@ -20,6 +20,7 @@ import (
 	"github.com/brokerium/brokerium/ee/messagetools"
 	"github.com/brokerium/brokerium/ee/monitoring"
 	"github.com/brokerium/brokerium/ee/problems"
+	"github.com/brokerium/brokerium/ee/security"
 	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/api"
 	"github.com/brokerium/brokerium/internal/cluster"
@@ -70,6 +71,7 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	if err != nil {
 		return nil, fmt.Errorf("monitoring: %w", err)
 	}
+	d.Engine.Register(mon.OperationTypes(), mon.StepKinds())
 	findings := problems.New(d.Store, d.Clusters, d.Log)
 	findings.Start(ctx)
 	d.Engine.Register(problems.OperationTypes(), problems.StepKinds())
@@ -80,7 +82,7 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	}
 	dirs := &logdirs.Service{Nodes: d.Store, ReinstallCommand: d.ReinstallCommand}
 	d.Engine.Register(dirs.OperationTypes(), dirs.StepKinds())
-	return []api.Extension{
+	exts := []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},
 		featureRoutes{feature: edition.Problems, routes: findings.Routes},
@@ -88,7 +90,11 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 		featureRoutes{feature: edition.Configuration, routes: grouptools.Routes},
 		featureRoutes{feature: edition.Configuration, routes: brokerdefaults.Routes},
 		featureRoutes{feature: edition.Configuration, routes: settings.Routes},
-	}, nil
+	}
+	if d.Nodes != nil {
+		exts = append(exts, featureRoutes{feature: edition.Security, routes: (&security.Service{Store: d.Store, Nodes: d.Nodes}).Routes})
+	}
+	return exts, nil
 }
 
 // featureRoutes registers the routes of an Enterprise feature behind its license check.

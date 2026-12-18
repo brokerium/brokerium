@@ -36,11 +36,13 @@ func (s *Service) CheckConfiguration(c *store.Cluster, brokers []int32, cfg node
 		ids[id] = true
 	}
 	chk := checker{catalog: cat, brokers: ids, defaults: nodes.Defaults(c), heaps: settingsHeaps(c)}
-	checked, problems := chk.check(Desired(cfg))
+	checked, problems := chk.check(Desired{Cluster: cfg.Cluster, Brokers: cfg.Brokers, BrokerHeap: cfg.BrokerHeap,
+		ControllerHeap: cfg.ControllerHeap})
 	if len(problems) > 0 {
 		return nodes.Configuration{}, &InvalidError{Problems: problems}
 	}
-	return nodes.Configuration(checked), nil
+	return nodes.Configuration{Cluster: checked.Cluster, Brokers: checked.Brokers, BrokerHeap: checked.BrokerHeap,
+		ControllerHeap: checked.ControllerHeap}, nil
 }
 
 // CheckKafkaClusterID checks a Kafka cluster id of the operator's choice for the new cluster

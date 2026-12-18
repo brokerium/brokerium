@@ -3,10 +3,13 @@
 package nodes
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/brokerium/brokerium/internal/agentcaps"
 	"github.com/brokerium/brokerium/internal/agentcfg"
@@ -16,9 +19,41 @@ import (
 	agentv1 "github.com/brokerium/brokerium/proto/brokerium/agent/v1"
 )
 
-// boundedLogs are the limits of the Kafka log files of managed nodes (#143); the configuration
-// of clusters makes them configurable later (ADR 0025).
-var boundedLogs = &agentv1.KafkaLogging{MaxAgeDays: int32(kafkalog.DefaultMaxAge / (24 * time.Hour)), MaxFiles: kafkalog.DefaultMaxFiles}
+// DefaultLogLimits are the limits of the Kafka log files of managed nodes unless the configuration
+// of their cluster sets others.
+func DefaultLogLimits() store.LogLimits {
+	return store.LogLimits{MaxAgeDays: int32(kafkalog.DefaultMaxAge / (24 * time.Hour)), MaxFiles: kafkalog.DefaultMaxFiles}
+}
+
+// LogLimits are the limits of the Kafka log files of the nodes of a cluster with configuration
+// cfg.
+func LogLimits(cfg *store.KafkaConfiguration) store.LogLimits {
+	if cfg != nil && cfg.Logging != nil {
+		return *cfg.Logging
+	}
+	return DefaultLogLimits()
+}
+
+// LogLimitsNeedRestart reports whether node n of cluster c applies new limits of its log files
+// only when Kafka starts: log4j2 of Kafka 4 reads its configuration at startup, while the agent
+// deletes the rolled files of Kafka 3 itself with the limits it was sent last.
+func LogLimitsNeedRestart(c *store.Cluster, n *store.Node) bool {
+	var st struct {
+		ActiveVersion string `json:"activeVersion"`
+		KafkaProcess  *struct {
+			Version string `json:"version"`
+		} `json:"kafkaProcess"`
+	}
+	_ = json.Unmarshal(n.Status, &st)
+	version := st.ActiveVersion
+	if st.KafkaProcess != nil && st.KafkaProcess.Version != "" {
+		version = st.KafkaProcess.Version
+	}
+	if version == "" {
+		version = settingsOf(c).KafkaVersion
+	}
+	return kafkalog.Major(version) != 3
+}
 
 // RequireCapability refuses a step on node n whose agent lacks a capability, with an error that
 // names the agent version it needs (ADR 0027).
@@ -35,6 +70,28 @@ func Seal(n *store.Node, secret []byte) ([]byte, error) {
 		return nil, fmt.Errorf("the agent of %s has not announced its seal key yet; wait until it connects", n.Name)
 	}
 	return agentseal.Seal(n.SealPublicKey, n.ID, secret)
+}
+
+// SealProperties seals the entries of server.properties that hold secrets for the agent of node n
+// (WriteConfig.sealed_properties).
+func SealProperties(n *store.Node, props map[string]string) ([]byte, error) {
+	return sealMessage(n, &agentv1.SecretProperties{Properties: props})
+}
+
+// SealScram seals SCRAM credentials for the agent of node n (FormatStorage.sealed_scram_credentials).
+func SealScram(n *store.Node, creds []*agentv1.ScramCredential) ([]byte, error) {
+	return sealMessage(n, &agentv1.ScramCredentials{Credentials: creds})
+}
+
+func sealMessage(n *store.Node, m proto.Message) ([]byte, error) {
+	if err := RequireCapability(n, agentcaps.SealedConfig); err != nil {
+		return nil, err
+	}
+	raw, err := proto.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return Seal(n, raw)
 }
 
 // File is a file for the managed directory of an agent. Secret files are sealed for the agent.

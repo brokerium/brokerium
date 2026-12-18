@@ -107,9 +107,47 @@ func TestInstallArtifactCommand(t *testing.T) {
 	}
 }
 
-func TestBoundedLogLimits(t *testing.T) {
+func TestLogLimits(t *testing.T) {
 	t.Parallel()
-	if boundedLogs.GetMaxAgeDays() != 7 || boundedLogs.GetMaxFiles() != 100 {
-		t.Errorf("limits %v, want 7 days and 100 files", boundedLogs)
+	defaults := store.LogLimits{MaxAgeDays: 7, MaxFiles: 100}
+	tests := []struct {
+		name string
+		cfg  *store.KafkaConfiguration
+		want store.LogLimits
+	}{
+		{"no configuration", nil, defaults},
+		{"a configuration without limits", &store.KafkaConfiguration{}, defaults},
+		{"limits of the configuration", &store.KafkaConfiguration{Logging: &store.LogLimits{MaxAgeDays: 2, MaxFiles: 48}},
+			store.LogLimits{MaxAgeDays: 2, MaxFiles: 48}},
+	}
+	for _, tt := range tests {
+		if got := LogLimits(tt.cfg); got != tt.want {
+			t.Errorf("%s: %+v, want %+v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestLogLimitsNeedRestart(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, settings, status string
+		want                   bool
+	}{
+		{"Kafka 4 runs", "4.3.1", `{"activeVersion":"4.3.1","kafkaProcess":{"version":"4.3.1"}}`, true},
+		{"Kafka 3 runs", "3.9.1", `{"activeVersion":"3.9.1","kafkaProcess":{"version":"3.9.1"}}`, false},
+		{"the process before the active release", "4.0.0", `{"activeVersion":"4.0.0","kafkaProcess":{"version":"3.9.1"}}`, false},
+		{"the active release while Kafka is stopped", "4.0.0", `{"activeVersion":"3.9.2"}`, false},
+		{"the settings without a status", "3.9.1", ``, false},
+		{"an unknown version", "", `{"activeVersion":"x"}`, true},
+	}
+	for _, tt := range tests {
+		c := &store.Cluster{Provider: store.ProviderAgent, Settings: map[string]any{}}
+		if tt.settings != "" {
+			c.Settings["kafkaVersion"] = tt.settings
+		}
+		n := &store.Node{Status: []byte(tt.status)}
+		if got := LogLimitsNeedRestart(c, n); got != tt.want {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }

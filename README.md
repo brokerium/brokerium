@@ -133,7 +133,8 @@ make dev         # Brokerium server on http://localhost:8080
   defaults of its Kafka release and planned changes (Enterprise)
 - [Problems](docs/guide/problems.md): risks in the replication, settings and placement of
   clusters with planned fixes (Enterprise)
-- [Security](docs/guide/security.md): users, roles, sessions, credentials, the agent channel
+- [Security](docs/guide/security.md): users, roles, sessions, credentials, the agent channel,
+  and listeners, TLS and SASL of the clusters Brokerium creates (Enterprise)
 - [Editions and license keys](docs/guide/enterprise.md): Community and Enterprise, adding a
   license key
 - [Monitoring](docs/guide/monitoring.md): charts from your Prometheus and a metrics endpoint

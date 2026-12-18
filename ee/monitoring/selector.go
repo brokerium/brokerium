@@ -205,11 +205,29 @@ func defaultSelector(hosts []string, port int) string {
 	if len(hosts) == 0 {
 		return ""
 	}
-	parts := make([]string, len(hosts))
+	addresses := make([]string, len(hosts))
 	for i, h := range hosts {
-		parts[i] = regexp.QuoteMeta(net.JoinHostPort(h, strconv.Itoa(port)))
+		addresses[i] = net.JoinHostPort(h, strconv.Itoa(port))
+	}
+	return instanceSelector(addresses)
+}
+
+// instanceSelector matches the exporters at the addresses, host:port, by their instance label.
+func instanceSelector(addresses []string) string {
+	parts := make([]string, len(addresses))
+	for i, a := range addresses {
+		parts[i] = regexp.QuoteMeta(a)
 	}
 	return matcher{name: "instance", op: "=~", value: strings.Join(parts, "|")}.String()
+}
+
+// exporterRole names the role of a node as the panels name their nodes.
+func exporterRole(role string) string {
+	switch role {
+	case "broker", "controller":
+		return role
+	}
+	return "node"
 }
 
 // instanceName names a series by the node behind its instance label.

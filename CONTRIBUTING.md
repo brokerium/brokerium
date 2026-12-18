@@ -59,7 +59,9 @@ the lab.
 - Go code is formatted with `gofmt` and checked with `golangci-lint`.
 - The dashboard is TypeScript with strict mode; run `pnpm lint` and `pnpm test` in `web/`.
 - Every source file starts with the SPDX header
-  `SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0`.
+  `SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0`. Files copied from other projects
+  keep the license of their project instead and go into a directory of their own with its license
+  and notice files, listed in `internal/tools/notices/copied.go` ([ADR 0030](docs/adr/0030-third-party-notices.md)).
 - Commit messages use the imperative mood: "Add broker drain operation".
 - Changes that affect Kafka operations must respect the safety rules in
   [docs/adr/0008-operations-engine.md](docs/adr/0008-operations-engine.md).

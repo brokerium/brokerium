@@ -79,11 +79,12 @@ func TestHostFactsJSON(t *testing.T) {
 	}
 	var f map[string]any
 	if err := json.Unmarshal(HostFactsJSON(&agentv1.HostFacts{CollectedMs: 1797589100295, Os: "Debian GNU/Linux 13 (trixie)",
-		MemoryBytes: 16 << 30, VmSwappiness: -1, KafkaUnitEnabled: "enabled"}), &f); err != nil {
+		MemoryBytes: 16 << 30, VmSwappiness: -1, KafkaUnitEnabled: "enabled", Addresses: []string{"10.0.0.7"}}), &f); err != nil {
 		t.Fatal(err)
 	}
 	if f["collectedMs"] != 1797589100295.0 || f["os"] != "Debian GNU/Linux 13 (trixie)" || f["memoryBytes"] != float64(16<<30) ||
-		f["vmSwappiness"] != -1.0 || f["kafkaUnitEnabled"] != "enabled" || !reflect.DeepEqual(f["kafkaJars"], []any{}) {
+		f["vmSwappiness"] != -1.0 || f["kafkaUnitEnabled"] != "enabled" || !reflect.DeepEqual(f["kafkaJars"], []any{}) ||
+		!reflect.DeepEqual(f["addresses"], []any{"10.0.0.7"}) {
 		t.Errorf("facts %v", f)
 	}
 }

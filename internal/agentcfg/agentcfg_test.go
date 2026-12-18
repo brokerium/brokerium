@@ -305,3 +305,27 @@ func TestValidateRack(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateUsersAndPasswords(t *testing.T) {
+	t.Parallel()
+	for name, ok := range map[string]bool{"alice": true, "brokerium-admin": true, "svc.orders_1": true, "9lives": true,
+		strings.Repeat("u", 64): true, strings.Repeat("u", 65): false, "": false, "-alice": false, ".alice": false,
+		"a=b": false, "a,b": false, "al ice": false, "alice@example.com": false, "ü": false} {
+		if err := ValidateUser(name); (err == nil) != ok {
+			t.Errorf("ValidateUser(%q) = %v, want ok=%v", name, err, ok)
+		}
+	}
+	for password, ok := range map[string]bool{"s3cr3t-pass": true, "a=b;c:d!e[f]g{h}~": true, strings.Repeat("p", 128): true,
+		"short": false, strings.Repeat("p", 129): false, "with space": false, `quote"inside`: false, "comma,inside": false,
+		`back\slash`: false, "tab\tinside": false, "ümlautpass": false} {
+		if err := ValidatePassword(password); (err == nil) != ok {
+			t.Errorf("ValidatePassword(%q) = %v, want ok=%v", password, err, ok)
+		}
+	}
+	if err := ValidateScram(ScramSHA512, "alice", "s3cr3t-pass"); err != nil {
+		t.Errorf("ValidateScram: %v", err)
+	}
+	if err := ValidateScram("PLAIN", "alice", "s3cr3t-pass"); err == nil {
+		t.Error("ValidateScram accepted PLAIN")
+	}
+}

@@ -14,6 +14,7 @@ import type {
   NewClusterSettings,
   OverviewColumn,
   PlanView,
+  SecurityPanel,
   TopicAction,
   TopicTab,
   UseConfigCatalog,
@@ -38,6 +39,8 @@ export const topicTabs: TopicTab[] = [];
 export const groupActions: GroupAction[] = [];
 
 export const brokersTabActions: BrokersTabAction[] = [];
+
+export const securityPanels: SecurityPanel[] = [];
 
 export const planViews: PlanView[] = [];
 

@@ -29,6 +29,7 @@ var (
 	numericRe  = regexp.MustCompile(`^[0-9]+$`)
 	rackRe     = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
 	dataDirRe  = regexp.MustCompile(`^/[A-Za-z0-9._/@:+-]*$`)
+	userRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
 // Validate checks the properties and heap options of a WriteConfig command.
@@ -366,6 +367,56 @@ func ValidateLog4jOpts(opts, managedDir string) error {
 		}
 	}
 	return fmt.Errorf("KAFKA_LOG4J_OPTS %q: only a logging configuration in the managed directory is allowed", opts)
+}
+
+// SCRAM mechanisms that kafka-storage.sh format creates credentials for.
+const (
+	ScramSHA256 = "SCRAM-SHA-256"
+	ScramSHA512 = "SCRAM-SHA-512"
+)
+
+// ValidateUser allows the names of SASL users that Brokerium writes into JAAS settings and SCRAM
+// arguments: 1 to 64 letters, digits, '.', '_' and '-', starting with a letter or a digit.
+func ValidateUser(name string) error {
+	if !userRe.MatchString(name) {
+		return fmt.Errorf("user name %q: use 1 to 64 letters, digits, '.', '_' and '-', starting with a letter or a digit", name)
+	}
+	return nil
+}
+
+// Lengths of the passwords of SASL users.
+const (
+	MinPasswordLength = 8
+	MaxPasswordLength = 128
+)
+
+// ValidatePassword allows passwords that need no quoting in JAAS settings, server.properties and
+// the SCRAM arguments of kafka-storage.sh: 8 to 128 printable ASCII characters other than space,
+// '"', ',' and '\'.
+func ValidatePassword(password string) error {
+	if len(password) < MinPasswordLength || len(password) > MaxPasswordLength {
+		return fmt.Errorf("passwords have %d to %d characters", MinPasswordLength, MaxPasswordLength)
+	}
+	for _, r := range password {
+		if r <= ' ' || r > '~' || r == '"' || r == ',' || r == '\\' {
+			return errors.New(`passwords consist of printable ASCII characters other than space, '"', ',' and '\'`)
+		}
+	}
+	return nil
+}
+
+// ValidateScram checks a SCRAM credential of FormatStorage.
+func ValidateScram(mechanism, name, password string) error {
+	if mechanism != ScramSHA256 && mechanism != ScramSHA512 {
+		return fmt.Errorf("SCRAM mechanism %q: use %s or %s", mechanism, ScramSHA256, ScramSHA512)
+	}
+	if err := ValidateUser(name); err != nil {
+		return err
+	}
+	if err := ValidatePassword(password); err != nil {
+		return fmt.Errorf("SCRAM user %s: %w", name, err)
+	}
+	return nil
 }
 
 // ValidateHeap allows only -Xms and -Xmx options separated by single spaces, for example

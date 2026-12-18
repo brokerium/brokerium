@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -77,6 +80,34 @@ func (c *ControllerClient) DescribeQuorum(ctx context.Context) (*Quorum, error) 
 		return nil, fmt.Errorf("describe quorum: %w", err)
 	}
 	return q, nil
+}
+
+// SetNodeConfig sets dynamic keys of one node through the active controller, which records them
+// in the metadata log for that node; a controller applies them to itself, for example a new
+// keystore of its controller listener.
+func (c *ControllerClient) SetNodeConfig(ctx context.Context, node int32, values map[string]string) error {
+	res := kmsg.NewIncrementalAlterConfigsRequestResource()
+	res.ResourceType = kmsg.ConfigResourceTypeBroker
+	res.ResourceName = strconv.Itoa(int(node))
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		cfg := kmsg.NewIncrementalAlterConfigsRequestResourceConfig()
+		cfg.Name, cfg.Op, cfg.Value = k, kmsg.IncrementalAlterConfigOpSet, kmsg.StringPtr(values[k])
+		res.Configs = append(res.Configs, cfg)
+	}
+	req := kmsg.NewPtrIncrementalAlterConfigsRequest()
+	req.Resources = append(req.Resources, res)
+	err := c.each(ctx, req, func(r kmsg.Response) error {
+		for _, rr := range r.(*kmsg.IncrementalAlterConfigsResponse).Resources {
+			if err := errorFor(rr.ErrorCode, rr.ErrorMessage); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("configuration of node %d: %w", node, err)
+	}
+	return nil
 }
 
 // each sends req to every seed until check accepts a response. Responses that point to another

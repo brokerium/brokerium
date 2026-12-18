@@ -11,7 +11,7 @@ import { type ConfigurationForm, formFromDesired, problemsByField, problemsOf, w
 import { KAFKA_CLUSTER_ID, newClusterErrors, newClusterParams, unknownKeys } from './newCluster';
 import { LockedNewClusterSettings, NewClusterSection } from './NewClusterSection';
 
-const EMPTY_FORM: ConfigurationForm = formFromDesired({ cluster: {}, brokers: {}, brokerHeap: '', controllerHeap: '' });
+const EMPTY_FORM: ConfigurationForm = formFromDesired({ cluster: {}, brokers: {}, brokerHeap: '', controllerHeap: '', logging: null });
 
 const NONE: NewClusterSettings = { section: null, params: {}, planFailed: () => undefined };
 
@@ -19,7 +19,7 @@ const NONE: NewClusterSettings = { section: null, params: {}, planFailed: () => 
  * The Kafka configuration and the cluster id that a new Docker or agent cluster starts with
  * (ADR 0025), in the forms that create clusters.
  */
-export const useNewClusterSettings: UseNewClusterSettings = ({ provider, version, brokers }) => {
+export const useConfigurationSettings: UseNewClusterSettings = ({ provider, version, brokers }) => {
   const { feature, availability } = useFeature(CONFIGURATION);
   const [form, setForm] = useState<ConfigurationForm>(EMPTY_FORM);
   const [clusterId, setClusterId] = useState('');

@@ -98,7 +98,7 @@ func TestWriteConfigRejectsUnsafeValues(t *testing.T) {
 		"line break in a value":      {map[string]string{"node.id": "101\nprocess.roles=controller"}, ""},
 	}
 	for name, tt := range tests {
-		if err := k.WriteConfig(&agentv1.WriteConfig{Properties: tt.props, HeapOpts: tt.heap}); err == nil {
+		if err := k.WriteConfig(&agentv1.WriteConfig{Properties: tt.props, HeapOpts: tt.heap}, nil); err == nil {
 			t.Errorf("%s: WriteConfig accepted it", name)
 		}
 	}
