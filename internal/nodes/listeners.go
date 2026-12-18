@@ -257,24 +257,23 @@ func (ls Listeners) isController(name string) bool {
 // while the nodes connect to each other without authentication, the users of Brokerium and of the
 // brokers, and the certificates of Brokerium and of the nodes where they authenticate with them.
 func (ls Listeners) superUsers(canIssue bool) []string {
-	var out []string
-	if !ls.authenticated() || !ls.interBroker().authenticatesNodes() || !ls.Controller.authenticatesNodes() {
-		out = append(out, superAnonymous)
-	}
-	if ls.usesSASL() {
-		out = append(out, superAdmin)
-	}
-	if ls.brokerUser() {
-		out = append(out, superBroker)
-	}
-	if ls.adminCertificate(canIssue) {
-		out = append(out, superAdminCertificate)
-	}
-	if ls.nodeCertificates() {
-		out = append(out, superNodeCertificates)
+	kinds := map[string]bool{
+		superAnonymous:        !ls.authenticated() || !ls.interBroker().authenticatesNodes() || !ls.Controller.authenticatesNodes(),
+		superAdmin:            ls.usesSASL(),
+		superBroker:           ls.brokerUser(),
+		superAdminCertificate: ls.adminCertificate(canIssue),
+		superNodeCertificates: ls.nodeCertificates(),
 	}
 	if ls.Transition != nil {
-		out = union(out, ls.Transition.SuperUsers)
+		for _, k := range ls.Transition.SuperUsers {
+			kinds[k] = true
+		}
+	}
+	var out []string
+	for _, k := range []string{superAnonymous, superAdmin, superBroker, superAdminCertificate, superNodeCertificates} {
+		if kinds[k] {
+			out = append(out, k)
+		}
 	}
 	return out
 }

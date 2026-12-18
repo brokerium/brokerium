@@ -167,14 +167,14 @@ func checkStep(a, b Listeners) error {
 			if ib.sasl() {
 				what += " with " + ib.mechanism()
 			}
-			return fmt.Errorf("listeners: brokers log in to each other on %s, which brokers that restarted already would not offer; "+
-				"keep the mechanisms of the inter-broker listener, or make another listener the inter-broker listener", what)
+			return fmt.Errorf("listeners: brokers log in to each other on %s, which some brokers would not offer while they "+
+				"restart one by one; keep the mechanisms of the inter-broker listener, or make another listener the inter-broker listener", what)
 		}
 		if !slices.ContainsFunc(to.controllers(), func(c Listener) bool {
 			return c.Name == from.Controller.Name && c.Port == from.Controller.Port && c.Protocol == from.Controller.Protocol
 		}) {
-			return fmt.Errorf("listeners: nodes connect to the controllers on %s, which controllers that restarted already would not offer",
-				from.Controller.Name)
+			return fmt.Errorf("listeners: nodes connect to the controllers on %s, which some controllers would not offer while they "+
+				"restart one by one", from.Controller.Name)
 		}
 	}
 	return nil
