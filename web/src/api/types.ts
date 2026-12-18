@@ -575,12 +575,73 @@ export interface NodeStatus {
   processRoles?: string;
   javaVersion?: string;
   adopted?: boolean;
-  /** The Kafka data directory, rendered as log.dirs. */
+  /** The first Kafka data directory. */
   kafkaDataDir?: string;
   /** The Kafka process the agent runs (pid 0 when none); agents before 0.3.2 do not report it. */
   kafkaProcess?: KafkaProcess;
   /** Kafka processes on the host that the agent does not run. */
   foreignKafka?: KafkaProcess[];
+  /** Directories of the node, rendered as log.dirs, metadata.log.dir and LOG_DIR; agents from 0.5.0. */
+  paths?: NodePaths;
+  /** Disk use of every data directory and of the metadata directory; agents from 0.5.0. */
+  directories?: DirectoryUsage[];
+  artifacts?: InstalledArtifact[];
+  /** Limits of the Kafka log files; absent when Kafka keeps the logging configuration of its release. */
+  logging?: KafkaLogging;
+}
+
+export interface NodePaths {
+  dataDirs: string[];
+  /** Empty when the metadata log lives in the first data directory. */
+  metadataDir: string;
+  logDir: string;
+  kafkaDir: string;
+  managedDir: string;
+  artifactsDir: string;
+}
+
+export interface DirectoryUsage {
+  path: string;
+  usedBytes: number;
+  freeBytes: number;
+  totalBytes: number;
+}
+
+export interface InstalledArtifact {
+  kind: string;
+  version: string;
+  path: string;
+  sha256: string;
+}
+
+export interface KafkaLogging {
+  maxAgeDays: number;
+  maxFiles: number;
+}
+
+/** What agents from 0.5.0 announce when they connect. */
+export type AgentCapability = 'sealed-files' | 'artifacts' | 'autostart' | 'host-facts' | 'paths' | 'logging';
+
+/** Host facts of an agent from 0.5.0; numbers it cannot read are -1. */
+export interface HostFacts {
+  collectedMs: number;
+  os: string;
+  kernel: string;
+  memoryBytes: number;
+  swapBytes: number;
+  transparentHugepages: string;
+  netCoreRmemMax: number;
+  netCoreWmemMax: number;
+  vmMaxMapCount: number;
+  vmSwappiness: number;
+  /** Soft limits of the Kafka process: -1 for unlimited, 0 when no Kafka process runs. */
+  kafkaOpenFilesLimit: number;
+  kafkaProcessesLimit: number;
+  /** systemctl is-enabled of brokerium-kafka.service; empty when Kafka is not a systemd unit. */
+  kafkaUnitEnabled: string;
+  kafkaJars: string[];
+  logDirBytes: number;
+  logDirFiles: number;
 }
 
 export interface AgentNode {
@@ -595,6 +656,11 @@ export interface AgentNode {
   /** Default broker.rack when the node joins a cluster; empty for none. */
   rack: string;
   agentVersion: string;
+  /** Empty for agents before 0.5.0. */
+  capabilities: AgentCapability[];
+  /** X25519 key (base64) that secrets for the node are sealed for; null for agents before 0.5.0. */
+  sealPublicKey: string | null;
+  hostFacts: HostFacts | null;
   /** insecure: signed messages behind a TLS-terminating proxy instead of a client certificate. */
   transport: 'mtls' | 'insecure';
   status: NodeStatus;

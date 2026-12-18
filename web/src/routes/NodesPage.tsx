@@ -27,6 +27,7 @@ import { type NodeUpdate, useCreateJoinToken, useDeleteNode, useNodes, useUpdate
 import type { AgentNode, JoinTokenResponse, KafkaProcess, NodeStatus } from '../api/types';
 import { confirmAction } from '../components/confirm';
 import { CommandBlock, JoinCommand } from '../components/nodes/JoinCommand';
+import { NodeDetailsModal } from '../components/nodes/NodeDetails';
 import { notifySuccess } from '../components/notify';
 import { PageHeader } from '../components/PageHeader';
 import { PageLoader, QueryError } from '../components/QueryState';
@@ -345,6 +346,7 @@ export default function NodesPage() {
   const remove = useDeleteNode();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<AgentNode | null>(null);
+  const [details, setDetails] = useState<AgentNode | null>(null);
   const [uninstall, setUninstall] = useState<{ name: string; command: string } | null>(null);
   const clusterName = (id: string | null) => (id ? (clusters?.find((c) => c.cluster.id === id)?.cluster.name ?? id) : null);
 
@@ -386,6 +388,9 @@ export default function NodesPage() {
       />
       {adding && <AddNodeModal opened onClose={() => setAdding(false)} />}
       {editing && <EditNodeModal node={editing} onClose={() => setEditing(null)} />}
+      {details && (
+        <NodeDetailsModal node={list.find((n) => n.id === details.id) ?? details} onClose={() => setDetails(null)} />
+      )}
       {uninstall && <UninstallModal name={uninstall.name} command={uninstall.command} onClose={() => setUninstall(null)} />}
 
       {nodes.isPending && <PageLoader />}
@@ -425,9 +430,11 @@ export default function NodesPage() {
                     return (
                       <Table.Tr key={n.id}>
                         <Table.Td>
-                          <Text size="sm" fw={600}>
-                            {n.name}
-                          </Text>
+                          <Tooltip label="Agent, directories and host facts" withArrow openDelay={300}>
+                            <Anchor component="button" type="button" size="sm" fw={600} onClick={() => setDetails(n)}>
+                              {n.name}
+                            </Anchor>
+                          </Tooltip>
                           {n.providerRef && (
                             <Text size="xs" c="dimmed" ff="monospace">
                               {n.providerRef}

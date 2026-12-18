@@ -24,13 +24,50 @@ const vmServer = "brokerium-vm-server"
 var vmHosts = []string{"vm-host-1", "vm-host-2", "vm-host-3"}
 
 type agentHost struct {
-	ID             string  `json:"id"`
-	Name           string  `json:"name"`
-	ClusterID      *string `json:"clusterId"`
-	Role           string  `json:"role"`
-	AdvertisedHost string  `json:"advertisedHost"`
-	Rack           string  `json:"rack"`
-	Connected      bool    `json:"connected"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	ClusterID      *string         `json:"clusterId"`
+	Role           string          `json:"role"`
+	AdvertisedHost string          `json:"advertisedHost"`
+	Rack           string          `json:"rack"`
+	Connected      bool            `json:"connected"`
+	AgentVersion   string          `json:"agentVersion"`
+	Capabilities   []string        `json:"capabilities"`
+	SealPublicKey  *string         `json:"sealPublicKey"`
+	HostFacts      *hostFacts      `json:"hostFacts"`
+	Status         agentNodeStatus `json:"status"`
+}
+
+// hostFacts are the host facts of a node that the scenarios check.
+type hostFacts struct {
+	CollectedMs      int64    `json:"collectedMs"`
+	OS               string   `json:"os"`
+	Kernel           string   `json:"kernel"`
+	MemoryBytes      int64    `json:"memoryBytes"`
+	VMMaxMapCount    int64    `json:"vmMaxMapCount"`
+	KafkaOpenFiles   int64    `json:"kafkaOpenFilesLimit"`
+	KafkaUnitEnabled string   `json:"kafkaUnitEnabled"`
+	KafkaJars        []string `json:"kafkaJars"`
+	LogDirFiles      int64    `json:"logDirFiles"`
+}
+
+// agentNodeStatus is the part of the status of a node that the scenarios check.
+type agentNodeStatus struct {
+	Running bool `json:"running"`
+	Paths   *struct {
+		DataDirs    []string `json:"dataDirs"`
+		MetadataDir string   `json:"metadataDir"`
+		LogDir      string   `json:"logDir"`
+		ManagedDir  string   `json:"managedDir"`
+	} `json:"paths"`
+	Directories []struct {
+		Path      string `json:"path"`
+		FreeBytes int64  `json:"freeBytes"`
+	} `json:"directories"`
+	Logging *struct {
+		MaxAgeDays int `json:"maxAgeDays"`
+		MaxFiles   int `json:"maxFiles"`
+	} `json:"logging"`
 }
 
 // TestAgentVMs installs brokerium-agent with the real install.sh on systemd hosts and builds a
