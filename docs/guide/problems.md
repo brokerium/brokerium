@@ -77,11 +77,12 @@ Notes on the rules:
   Brokerium estimates from the protocol versions of the brokers; estimates such as `3.4 to 3.5`
   that overlap count as one release.
 - Kafka shows `allow.everyone.if.no.acl.found` and `super.users` as sensitive, without their
-  values. Brokerium connects over PLAINTEXT without credentials as `User:ANONYMOUS`, like every
-  client of a PLAINTEXT listener, and reading the broker configurations needs `DESCRIBE_CONFIGS` on
-  the cluster: when the authorizer admits Brokerium this way, `listener-plaintext-open` counts the
-  brokers, because unauthenticated clients have at least that access. With credentials of its own,
-  Brokerium finds the brokers without an authorizer and those that show the value.
+  values. When Brokerium connects to a cluster over PLAINTEXT without credentials, it is
+  `User:ANONYMOUS` like every client of a PLAINTEXT listener, and reading the broker configurations
+  needs `DESCRIBE_CONFIGS` on the cluster: if the authorizer admits it, `listener-plaintext-open`
+  counts the brokers, because unauthenticated clients have at least that access. When Brokerium
+  connects with credentials, the rule finds the brokers without an authorizer and those that show
+  the value.
 
 ## Fixes
 
