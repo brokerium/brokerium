@@ -1825,7 +1825,10 @@ paths:
         Role: operator. Returns the install command for the host. Without `nodeName` the node is
         named after the host name its agent reports at enrollment, with `-2`, `-3`, ... when that
         name is taken. With `nodeId` the token enrolls an existing node again, which keeps its
-        id, name and assignment; `nodeName` and `clusterId` must be empty then.
+        id, name and assignment; `nodeName` and `clusterId` must be empty then. `paths` (Enterprise
+        feature `configuration`) adds the Kafka directories to the install command after they pass
+        the checks of the install script; directories it leaves empty keep those of an earlier
+        install of the host or the defaults.
       parameters: [{ $ref: "#/components/parameters/CSRF" }]
       requestBody:
         required: true
@@ -1838,6 +1841,7 @@ paths:
                 clusterId: { type: [string, "null"], description: Reserves the new node for this cluster. }
                 nodeId: { type: string, description: The node to enroll again. }
                 ttlMinutes: { type: integer, minimum: 1, maximum: 10080, default: 60 }
+                paths: { $ref: "#/components/schemas/HostPaths" }
       responses:
         "201":
           description: Token and install command.
@@ -1850,7 +1854,16 @@ paths:
                   token: { type: string }
                   expiresAt: { type: string, format: date-time }
                   command: { type: string }
-        "400": { $ref: "#/components/responses/Error" }
+        "400":
+          description: "`bad_request`, or `invalid_paths`: the install script would refuse the directories of `paths`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "`license_required`: `paths` needs the Enterprise feature `configuration`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: "`not_found`: no node has the `nodeId`."
           content:
@@ -3756,6 +3769,27 @@ components:
               type: object
               additionalProperties: { type: string }
               description: The cluster-wide value of keys; by default the value most serving brokers have.
+        move-log-dirs:
+          type: object
+          required: [brokerId]
+          description: >-
+            Brokerium Enterprise, feature `configuration`. Changes the log directories of a broker
+            that Brokerium runs: `addDirs` join `log.dirs`, formatted, with a restart of the broker;
+            the replicas of the broker leave `retireDirs` and `emptyDirs` through throttled
+            AlterReplicaLogDirs; `retireDirs` then leave `log.dirs` with a second restart. Health
+            gates run before and after every phase, and a preferred leader election follows a
+            restart. Directories to add are data directories of the host; for one its agent does
+            not report yet, the plan shows the install command that adds it (`installCommand` in
+            the details) and waits until the agent reports it. Needs KRaft, Kafka 3.8.0 or later on
+            the broker and `metadata.version` 3.7-IV2 or later (JBOD with KRaft, KIP-858). Refuses
+            the metadata directory, the first data directory of a combined node without one, and
+            moves whose data does not fit into the free space of the kept directories.
+          properties:
+            brokerId: { type: integer, format: int32 }
+            addDirs: { type: array, items: { type: string }, examples: [["/var/lib/kafka/data-2"]] }
+            retireDirs: { type: array, items: { type: string }, description: Directories the replicas leave and that then leave `log.dirs`. }
+            emptyDirs: { type: array, items: { type: string }, description: Directories the replicas leave and that stay in `log.dirs`. }
+            throttleBytesPerSec: { type: integer, format: int64, default: 52428800 }
     Step:
       type: object
       properties:
@@ -3973,6 +4007,19 @@ components:
         kafkaDir: { type: string, description: The Kafka releases the agent installs. }
         managedDir: { type: string, description: "Files the agent writes for Kafka, readable for the kafka group." }
         artifactsDir: { type: string, description: Artifacts the agent installs. }
+    HostPaths:
+      type: object
+      description: >-
+        Kafka directories of a host for its install command: BROKERIUM_AGENT_KAFKA_DATA_DIRS,
+        BROKERIUM_AGENT_KAFKA_METADATA_DIR, BROKERIUM_AGENT_KAFKA_LOG_DIR and BROKERIUM_AGENT_KAFKA_DIR.
+        Absolute paths of letters, digits and ._/@:+- without . or .. parts; data directories apart
+        from each other, a metadata directory that is one of them or apart from all, and the log and
+        Kafka directories apart from the data and outside the agent state.
+      properties:
+        dataDirs: { type: array, items: { type: string }, description: "log.dirs: one directory, or several for JBOD." }
+        metadataDir: { type: string, description: "metadata.log.dir; without one the metadata log lives in the first data directory." }
+        logDir: { type: string, description: "LOG_DIR: the application logs of Kafka." }
+        kafkaDir: { type: string, description: The directory of the Kafka releases. }
     DirectoryUsage:
       type: object
       properties:

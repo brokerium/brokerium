@@ -9,6 +9,7 @@ import type {
   ClusterTabExtension,
   DashboardEdition,
   GroupAction,
+  HostPathSettings,
   NavExtension,
   NewClusterSettings,
   OverviewColumn,
@@ -17,6 +18,7 @@ import type {
   TopicAction,
   TopicTab,
   UseConfigCatalog,
+  UseHostPathSettings,
   UseNewClusterSettings,
 } from '../lib/edition';
 
@@ -47,3 +49,7 @@ export const useConfigCatalog: UseConfigCatalog = () => undefined;
 const noNewClusterSettings: NewClusterSettings = { section: null, params: {}, planFailed: () => undefined };
 
 export const useNewClusterSettings: UseNewClusterSettings = () => noNewClusterSettings;
+
+const noHostPathSettings: HostPathSettings = { section: null, requestFailed: () => undefined };
+
+export const useHostPathSettings: UseHostPathSettings = () => noHostPathSettings;

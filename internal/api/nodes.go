@@ -5,6 +5,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/agentgw"
+	"github.com/brokerium/brokerium/internal/edition"
 	"github.com/brokerium/brokerium/internal/provider/strimzi"
 	"github.com/brokerium/brokerium/internal/store"
 )
@@ -127,12 +129,14 @@ func (a *NodesAPI) view(n *store.Node) NodeView {
 }
 
 // joinTokenRequest creates a join token for a new node, named nodeName or after the host name
-// the agent reports, or for enrolling the existing node nodeId again.
+// the agent reports, or for enrolling the existing node nodeId again. Paths are the Kafka
+// directories that the install command gives the host, with the Enterprise feature configuration.
 type joinTokenRequest struct {
-	NodeName   string  `json:"nodeName"`
-	ClusterID  *string `json:"clusterId"`
-	TTLMinutes int     `json:"ttlMinutes"`
-	NodeID     string  `json:"nodeId"`
+	NodeName   string              `json:"nodeName"`
+	ClusterID  *string             `json:"clusterId"`
+	TTLMinutes int                 `json:"ttlMinutes"`
+	NodeID     string              `json:"nodeId"`
+	Paths      *agentcfg.HostPaths `json:"paths"`
 }
 
 func (req *joinTokenRequest) validate() error {
@@ -157,16 +161,37 @@ func (a *NodesAPI) handleJoinToken(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	tok := store.JoinToken{NodeName: req.NodeName, ClusterID: req.ClusterID, CreatedBy: UserFrom(r.Context()).Username}
-	clusterID, target, detail := deref(req.ClusterID), req.NodeName, map[string]any{}
+	var paths agentcfg.HostPaths
+	if req.Paths != nil {
+		paths = req.Paths.Clean()
+	}
+	if !paths.Empty() && !edition.Allows(edition.Configuration) {
+		WriteError(w, http.StatusForbidden, "license_required", edition.LicenseRequired(edition.Configuration).Error())
+		return
+	}
+	var host *store.Node
 	if req.NodeID != "" {
 		n, err := a.srv.Store.GetNode(r.Context(), req.NodeID)
 		if err != nil {
 			WriteStoreError(w, err)
 			return
 		}
-		tok.NodeID = &n.ID
-		clusterID, target, detail["nodeId"] = deref(n.ClusterID), n.Name, n.ID
+		host = n
+	}
+	if !paths.Empty() {
+		if err := agentcfg.AgentHost.Check(installedPaths(host, paths)); err != nil {
+			WriteError(w, http.StatusBadRequest, "invalid_paths", err.Error())
+			return
+		}
+	}
+	tok := store.JoinToken{NodeName: req.NodeName, ClusterID: req.ClusterID, CreatedBy: UserFrom(r.Context()).Username}
+	clusterID, target, detail := deref(req.ClusterID), req.NodeName, map[string]any{}
+	if host != nil {
+		tok.NodeID = &host.ID
+		clusterID, target, detail["nodeId"] = deref(host.ClusterID), host.Name, host.ID
+	}
+	if !paths.Empty() {
+		detail["paths"] = paths
 	}
 	ttl := time.Duration(req.TTLMinutes) * time.Minute
 	if ttl <= 0 || ttl > 7*24*time.Hour {
@@ -179,7 +204,27 @@ func (a *NodesAPI) handleJoinToken(w http.ResponseWriter, r *http.Request) {
 		WriteStoreError(w, err)
 		return
 	}
-	WriteJSON(w, http.StatusCreated, map[string]any{"token": token, "expiresAt": expires, "command": a.installCommand(token)})
+	WriteJSON(w, http.StatusCreated, map[string]any{"token": token, "expiresAt": expires, "command": a.installCommand(token, paths)})
+}
+
+// installedPaths are the directories that the install script uses on the host of node n, nil for
+// a new host, when it runs with the directories of paths: it keeps those of the earlier install
+// that paths leaves empty, which the agent reports.
+func installedPaths(n *store.Node, paths agentcfg.HostPaths) agentcfg.HostPaths {
+	var st struct {
+		Paths *agentcfg.HostPaths `json:"paths"`
+	}
+	if n == nil || json.Unmarshal(n.Status, &st) != nil || st.Paths == nil {
+		return paths
+	}
+	out := *st.Paths
+	if len(paths.DataDirs) > 0 {
+		out.DataDirs = paths.DataDirs
+	}
+	out.MetadataDir = cmp.Or(paths.MetadataDir, out.MetadataDir)
+	out.LogDir = cmp.Or(paths.LogDir, out.LogDir)
+	out.KafkaDir = cmp.Or(paths.KafkaDir, out.KafkaDir)
+	return out
 }
 
 // nodeUpdate changes the name, advertised host or rack of a node; absent fields stay.
@@ -267,17 +312,29 @@ func (a *NodesAPI) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, a.view(n))
 }
 
-// installCommand is the command that installs the agent on a host. sudo drops the proxy
-// variables of the caller, so they are passed to curl and to the script explicitly.
-func (a *NodesAPI) installCommand(token string) string {
+// installCommand is the command that installs the agent on a host with the Kafka directories of
+// paths. sudo drops the proxy variables of the caller, so they are passed to curl and to the
+// script explicitly. Directories are made of characters that need no quoting. Without a token
+// the install script keeps the one of the earlier install.
+func (a *NodesAPI) installCommand(token string, paths agentcfg.HostPaths) string {
 	proxy := a.proxyVariables()
-	server := "BROKERIUM_AGENT_SERVER=" + a.AgentEndpoint
+	vars := []string{"BROKERIUM_AGENT_SERVER=" + a.AgentEndpoint}
 	if a.Transport == store.TransportInsecure {
-		server = fmt.Sprintf("BROKERIUM_AGENT_TRANSPORT=insecure BROKERIUM_AGENT_TLS=%s BROKERIUM_AGENT_SERVER=%s",
-			a.InsecureTLS, a.InsecureEndpoint)
+		vars = []string{"BROKERIUM_AGENT_TRANSPORT=insecure", "BROKERIUM_AGENT_TLS=" + a.InsecureTLS,
+			"BROKERIUM_AGENT_SERVER=" + a.InsecureEndpoint}
 	}
-	return fmt.Sprintf("%scurl -fsSL %s/api/v1/agent/install.sh | sudo %s%s BROKERIUM_AGENT_TOKEN=%s sh",
-		proxy, strings.TrimRight(a.PublicURL, "/"), proxy, server, token)
+	if token != "" {
+		vars = append(vars, "BROKERIUM_AGENT_TOKEN="+token)
+	}
+	vars = append(vars, paths.Variables()...)
+	return fmt.Sprintf("%scurl -fsSL %s/api/v1/agent/install.sh | sudo %s%s sh",
+		proxy, strings.TrimRight(a.PublicURL, "/"), proxy, strings.Join(vars, " "))
+}
+
+// ReinstallCommand is the command that gives a host with an enrolled agent the Kafka directories
+// of paths; it needs no join token.
+func (a *NodesAPI) ReinstallCommand(paths agentcfg.HostPaths) string {
+	return a.installCommand("", paths)
 }
 
 // uninstallCommand is the command that removes the agent from a host; its options follow "--".

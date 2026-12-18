@@ -19,6 +19,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { IconPencil, IconPlus, IconServerBolt, IconTrash } from '@tabler/icons-react';
+import { useHostPathSettings } from '@ee';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -36,7 +37,7 @@ import { usePermissions } from '../hooks/usePermissions';
 import { hostAddressError } from '../lib/bootstrap';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { NODE_ROLE_COLORS, NODE_ROLE_LABELS } from '../lib/labels';
-import { removalBlocker, type UninstallOptions, uninstallCommand } from '../lib/nodes';
+import { removalBlocker, reportedDirs, type UninstallOptions, uninstallCommand } from '../lib/nodes';
 
 const NODE_NAME = /^[A-Za-z0-9._-]{1,63}$/;
 const RACK = /^[A-Za-z0-9._-]{0,64}$/;
@@ -128,6 +129,7 @@ function KafkaProcesses({ status }: { status: NodeStatus }) {
 function AddNodeModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const { data: clusters } = useOverview();
   const create = useCreateJoinToken();
+  const hostPaths = useHostPathSettings();
   const [nodeName, setNodeName] = useState('');
   const [clusterId, setClusterId] = useState<string | null>(null);
   const [ttl, setTtl] = useState<number>(60);
@@ -139,8 +141,8 @@ function AddNodeModal({ opened, onClose }: { opened: boolean; onClose: () => voi
   const submit = () => {
     if (nameError) return;
     create.mutate(
-      { nodeName: name || undefined, clusterId: clusterId ?? undefined, ttlMinutes: ttl },
-      { onSuccess: setToken },
+      { nodeName: name || undefined, clusterId: clusterId ?? undefined, ttlMinutes: ttl, paths: hostPaths.paths },
+      { onSuccess: setToken, onError: hostPaths.requestFailed },
     );
   };
 
@@ -189,6 +191,7 @@ function AddNodeModal({ opened, onClose }: { opened: boolean; onClose: () => voi
               value={ttl}
               onChange={(v) => setTtl(Number(v) || 60)}
             />
+            {hostPaths.section}
             <Group justify="flex-end">
               <Button variant="default" onClick={onClose}>
                 Cancel
@@ -496,7 +499,11 @@ export default function NodesPage() {
                             label={
                               <Stack gap={0}>
                                 {n.status.processRoles && <Text size="xs">process.roles: {n.status.processRoles}</Text>}
-                                {n.status.kafkaDataDir && <Text size="xs">data directory: {n.status.kafkaDataDir}</Text>}
+                                {reportedDirs(n.status).map((line) => (
+                                  <Text key={line} size="xs">
+                                    {line}
+                                  </Text>
+                                ))}
                                 {n.status.dataBytes !== undefined && <Text size="xs">data: {formatBytes(n.status.dataBytes)}</Text>}
                                 {n.status.diskFreeBytes !== undefined && (
                                   <Text size="xs">disk free: {formatBytes(n.status.diskFreeBytes)}</Text>

@@ -366,9 +366,10 @@ func (m *Manager) stepProvision(ctx context.Context, x *ops.Exec, raw json.RawMe
 	}
 	spec := docker.ContainerSpec{
 		Name: a.Name, Image: image, Hostname: a.Name, Network: m.Cfg.LabNetwork,
-		Env: []string{"BROKERIUM_AGENT_SERVER=" + m.Cfg.AgentEndpoint, "BROKERIUM_AGENT_TOKEN=" + token},
-		Volumes: map[string]string{a.Name + "-data": defaultDataDir, a.Name + "-agent": "/var/lib/brokerium-agent",
-			a.Name + "-kafka": "/opt/brokerium/kafka"},
+		Env: []string{"BROKERIUM_AGENT_SERVER=" + m.Cfg.AgentEndpoint, "BROKERIUM_AGENT_TOKEN=" + token,
+			"BROKERIUM_AGENT_KAFKA_DATA_DIRS=" + defaultDataDir + "," + dockerSecondDataDir},
+		Volumes: map[string]string{a.Name + "-data": defaultDataDir, a.Name + "-data-2": dockerSecondDataDir,
+			a.Name + "-agent": "/var/lib/brokerium-agent", a.Name + "-kafka": "/opt/brokerium/kafka"},
 		Labels: map[string]string{"brokerium.cluster": x.Cluster.Name, "brokerium.node": a.Name, "brokerium.role": a.Role},
 		Ports:  containerPorts(s, a.Role, a.NodeID),
 	}
@@ -773,7 +774,7 @@ func (m *Manager) stepRemoveNode(ctx context.Context, x *ops.Exec, raw json.RawM
 	}
 	docker := x.Cluster.Provider == store.ProviderDocker
 	if docker && m.Docker != nil {
-		if err := m.Docker.Remove(ctx, a.Name, a.Name+"-data", a.Name+"-agent", a.Name+"-kafka"); err != nil {
+		if err := m.Docker.Remove(ctx, a.Name, a.Name+"-data", a.Name+"-data-2", a.Name+"-agent", a.Name+"-kafka"); err != nil {
 			return nil, err
 		}
 	}
