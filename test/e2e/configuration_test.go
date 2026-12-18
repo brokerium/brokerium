@@ -5,8 +5,12 @@
 package e2e
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os/exec"
 	"slices"
@@ -14,6 +18,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/brokerium/brokerium/internal/edition"
 )
@@ -89,6 +97,11 @@ func (p configurationPlan) kinds() []string {
 	return out
 }
 
+// bootstrap is the body of a plan of bootstrap-cluster.
+func bootstrap(params map[string]any) map[string]any {
+	return map[string]any{"type": "bootstrap-cluster", "params": params}
+}
+
 // hasConfigurationProblem reports whether an answer 400 invalid_configuration names a problem of
 // key with text in its message.
 func hasConfigurationProblem(raw []byte, key, text string) bool {
@@ -122,6 +135,75 @@ func applyConfiguration(c *client, method, path string, body map[string]any, tim
 	return planned
 }
 
+// newKafkaClusterID returns a cluster id in the form of kafka-storage random-uuid.
+func newKafkaClusterID(t *testing.T) string {
+	t.Helper()
+	for {
+		b := make([]byte, 16)
+		_, _ = rand.Read(b)
+		if id := base64.RawURLEncoding.EncodeToString(b); !strings.HasPrefix(id, "-") {
+			return id
+		}
+	}
+}
+
+// emptyCluster registers a cluster of a provider without nodes and removes it when the test ends.
+func emptyCluster(t *testing.T, c *client, name, provider string) string {
+	t.Helper()
+	var v struct {
+		Cluster struct {
+			ID string `json:"id"`
+		} `json:"cluster"`
+	}
+	c.must(http.StatusCreated, "POST", "/api/v1/clusters",
+		map[string]any{"name": name, "provider": provider, "skipTest": true, "bootstrapServers": []string{}}, &v)
+	t.Cleanup(func() { c.do("DELETE", "/api/v1/clusters/"+v.Cluster.ID, nil, nil) })
+	return v.Cluster.ID
+}
+
+// startedWith checks on the brokers of a cluster that they run with a cluster id and values of
+// server.properties: DescribeCluster and DescribeConfigs.
+func startedWith(t *testing.T, c *client, clusterID, kafkaClusterID string, brokers []int32, values map[string]string) {
+	t.Helper()
+	var v struct {
+		Cluster struct {
+			BootstrapServers []string `json:"bootstrapServers"`
+		} `json:"cluster"`
+	}
+	c.must(http.StatusOK, "GET", "/api/v1/clusters/"+clusterID, nil, &v)
+	kc, err := kgo.NewClient(kgo.SeedBrokers(v.Cluster.BootstrapServers...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kc.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	described, err := kmsg.NewPtrDescribeClusterRequest().RequestWith(ctx, kc)
+	if err != nil {
+		t.Fatalf("DescribeCluster: %v", err)
+	}
+	if described.ClusterID != kafkaClusterID {
+		t.Errorf("DescribeCluster reports the cluster id %s, want %s", described.ClusterID, kafkaClusterID)
+	}
+	configs, err := kadm.NewClient(kc).DescribeBrokerConfigs(ctx, brokers...)
+	if err != nil {
+		t.Fatalf("DescribeConfigs: %v", err)
+	}
+	for _, rc := range configs {
+		for key, want := range values {
+			i := slices.IndexFunc(rc.Configs, func(cfg kadm.Config) bool { return cfg.Key == key })
+			if i < 0 {
+				t.Errorf("broker %s: DescribeConfigs does not report %s", rc.Name, key)
+			} else if got := rc.Configs[i]; got.MaybeValue() != want || got.Source != kmsg.ConfigSourceStaticBrokerConfig {
+				t.Errorf("broker %s: DescribeConfigs reports %s = %q from %s, want %s from server.properties", rc.Name, key, got.MaybeValue(), got.Source, want)
+			}
+		}
+	}
+	if len(configs) != len(brokers) {
+		t.Errorf("DescribeConfigs answered for %d of %d brokers", len(configs), len(brokers))
+	}
+}
+
 // brokerConfig returns the value and the source that a broker reports for a key.
 func brokerConfig(c *client, clusterID string, broker int32, key string) (value, source string) {
 	c.t.Helper()
@@ -135,9 +217,12 @@ func brokerConfig(c *client, clusterID string, broker int32, key string) (value,
 // without a license; with a key that covers configuration it shows every broker key of the release
 // of alpha, refuses keys Brokerium owns, unknown keys, static keys and the heap, and values that
 // Kafka refuses while the change is planned, and applies a dynamic key for the whole cluster and
-// for one broker, which the brokers then report. With BROKERIUM_E2E_HEAVY=1 it also changes a
-// static key and the heap of the brokers of a Docker cluster, which restarts its nodes one at a
-// time. Run it against a server built with -tags enterprise,licensetest:
+// for one broker, which the brokers then report. It refuses a new cluster with a configuration or
+// a cluster id without the license, and with the license the id of a cluster it knows. With
+// BROKERIUM_E2E_HEAVY=1 it also creates a Docker cluster with a configuration and a cluster id,
+// which its brokers run from their first start, then changes a static key and the heap of its
+// brokers, which restarts its nodes one at a time. Run it against a server built with
+// -tags enterprise,licensetest:
 //
 //	go test -tags e2e,enterprise -run TestEnterpriseConfiguration ./test/e2e
 func TestEnterpriseConfiguration(t *testing.T) {
@@ -146,6 +231,8 @@ func TestEnterpriseConfiguration(t *testing.T) {
 	alpha := c.clusterID("alpha")
 	path := "/api/v1/clusters/" + alpha + "/configuration"
 	const key = "log.cleaner.backoff.ms"
+	newCluster := "/api/v1/configuration/new-cluster?version=" + labKafkaVersion + "&provider=docker&brokers=2"
+	plans := "/api/v1/clusters/" + emptyCluster(t, c, uniqueName("e2e-config-empty-"), "agent") + "/operations"
 
 	tools := []struct {
 		method, path string
@@ -154,6 +241,9 @@ func TestEnterpriseConfiguration(t *testing.T) {
 		{"GET", path, nil},
 		{"GET", path + "/catalog", nil},
 		{"PATCH", path, map[string]any{"cluster": map[string]string{key: "16000"}, "dryRun": true}},
+		{"GET", newCluster, nil},
+		{"POST", plans, bootstrap(map[string]any{"configuration": map[string]any{"cluster": map[string]string{"num.partitions": "4"}}})},
+		{"POST", plans, bootstrap(map[string]any{"kafkaClusterId": newKafkaClusterID(t)})},
 	}
 	refused := func(when string) {
 		t.Helper()
@@ -211,6 +301,34 @@ func TestEnterpriseConfiguration(t *testing.T) {
 	c.must(http.StatusOK, "GET", path+"/catalog", nil, &catalog)
 	if len(catalog.Broker) != len(view.Keys) || len(catalog.Topic) == 0 {
 		t.Errorf("the catalog has %d broker and %d topic keys; the configuration %d keys", len(catalog.Broker), len(catalog.Topic), len(view.Keys))
+	}
+
+	// The forms that create clusters show the keys of the release with the defaults of Brokerium.
+	var template struct {
+		configurationView
+		DefaultHeaps struct {
+			Broker string `json:"broker"`
+			Source string `json:"source"`
+		} `json:"defaultHeaps"`
+	}
+	c.must(http.StatusOK, "GET", newCluster, nil, &template)
+	for name, want := range map[string]string{"num.partitions": "6 lab", "default.replication.factor": "2 reliability"} {
+		if k := template.key(name); k.Brokerium == nil || k.Brokerium.Value+" "+k.Brokerium.Source != want {
+			t.Errorf("a new Docker cluster with two brokers: %s = %+v, want %s", name, k.Brokerium, want)
+		}
+	}
+	if template.Release.Line != "4.3" || template.DefaultHeaps.Source != "lab" {
+		t.Errorf("a new Docker cluster: release %+v, heaps %+v", template.Release, template.DefaultHeaps)
+	}
+	var registered struct {
+		Cluster struct {
+			KafkaClusterID string `json:"kafkaClusterId"`
+		} `json:"cluster"`
+	}
+	c.must(http.StatusOK, "GET", "/api/v1/clusters/"+alpha, nil, &registered)
+	if status, raw := c.send("POST", plans, bootstrap(map[string]any{"kafkaClusterId": registered.Cluster.KafkaClusterID})); status != http.StatusBadRequest ||
+		errorCode(raw) != "invalid_configuration" || !hasConfigurationProblem(raw, "kafkaClusterId", "already the id of the cluster alpha") {
+		t.Errorf("a new cluster with the id %q of alpha: %d %s, want 400 invalid_configuration", registered.Cluster.KafkaClusterID, status, raw)
 	}
 
 	refusals := []struct {
@@ -316,18 +434,85 @@ func TestEnterpriseConfiguration(t *testing.T) {
 		t.Errorf("audit entries %v", seen)
 	}
 
-	t.Run("a static key and the heap of a Docker cluster", func(t *testing.T) {
+	t.Run("a Docker cluster created with a configuration and a cluster id", func(t *testing.T) {
 		heavy(t)
 		c := newClient(t)
 		name := uniqueName("e2e-config-")
-		id := dockerCluster(t, c, name, map[string]any{"controllers": 1, "brokers": 2, "version": labKafkaVersion,
-			"racks": []string{"r1", "r2"}})
+		id := dockerRegistration(t, c, name)
+		with := func(extra map[string]any) map[string]any {
+			params := map[string]any{"controllers": 1, "brokers": 2, "version": labKafkaVersion, "racks": []string{"r1", "r2"}}
+			maps.Copy(params, extra)
+			return params
+		}
+		refused := with(map[string]any{"configuration": map[string]any{"cluster": map[string]string{"log.dirs": "/tmp/kafka",
+			"default.replication.factor": "3"}}})
+		if status, raw := c.send("POST", "/api/v1/clusters/"+id+"/operations", bootstrap(refused)); status != http.StatusBadRequest ||
+			errorCode(raw) != "invalid_configuration" || !hasConfigurationProblem(raw, "log.dirs", "is set by Brokerium") ||
+			!hasConfigurationProblem(raw, "default.replication.factor", "more than the 2 broker(s)") {
+			t.Errorf("a configuration with a key Brokerium owns and more replicas than brokers: %d %s", status, raw)
+		}
+
+		kafkaID := newKafkaClusterID(t)
+		values := map[string]string{"num.partitions": "4", "log.retention.ms": "3600000"}
+		const heap = "-Xms576m -Xmx576m"
+		op := c.plan(id, "bootstrap-cluster", with(map[string]any{"kafkaClusterId": kafkaID,
+			"configuration": map[string]any{"cluster": values, "brokerHeap": heap}}))
+		var created struct {
+			Plan struct {
+				Details struct {
+					KafkaClusterID string `json:"kafkaClusterId"`
+					Configuration  struct {
+						Cluster    map[string]string `json:"cluster"`
+						BrokerHeap string            `json:"brokerHeap"`
+					} `json:"configuration"`
+				} `json:"details"`
+			} `json:"plan"`
+			Steps []struct {
+				Kind string `json:"kind"`
+			} `json:"steps"`
+		}
+		c.must(http.StatusOK, "GET", "/api/v1/operations/"+op.ID, nil, &created)
+		var kinds []string
+		for _, s := range created.Steps {
+			kinds = append(kinds, s.Kind)
+		}
+		saved := slices.Index(kinds, "node-save-configuration")
+		if d := created.Plan.Details; d.KafkaClusterID != kafkaID || !maps.Equal(d.Configuration.Cluster, values) ||
+			d.Configuration.BrokerHeap != heap || saved < 0 || saved > slices.Index(kinds, "node-configure") {
+			t.Errorf("plan details %+v, steps %v", d, kinds)
+		}
+		c.must(http.StatusOK, "POST", "/api/v1/operations/"+op.ID+"/confirm", map[string]string{}, nil)
+		c.wait(op.ID, 6*time.Minute)
 		waitView(t, c, id, 2*time.Minute, "a healthy cluster", healthy)
+		startedWith(t, c, id, kafkaID, []int32{101, 102}, values)
+		for _, node := range []string{name + "-b101", name + "-b102"} {
+			if out, err := exec.Command("docker", "exec", node, "ps", "-ef").Output(); err != nil || !strings.Contains(string(out), "-Xmx576m") {
+				t.Errorf("%s does not run Kafka with -Xmx576m from its first start: %v\n%s", node, err, out)
+			}
+		}
+		type auditEntry struct {
+			Action string          `json:"action"`
+			Result string          `json:"result"`
+			Detail json.RawMessage `json:"detail"`
+		}
+		var audit struct {
+			Entries []auditEntry `json:"entries"`
+		}
+		c.must(http.StatusOK, "GET", "/api/v1/audit?clusterId="+id+"&limit=50", nil, &audit)
+		if !slices.ContainsFunc(audit.Entries, func(e auditEntry) bool {
+			return e.Action == "cluster.configuration" && e.Result == "ok" && strings.Contains(string(e.Detail), op.ID)
+		}) {
+			t.Errorf("no audit entry cluster.configuration of %s: %+v", op.ID, audit.Entries)
+		}
+
 		path := "/api/v1/clusters/" + id + "/configuration"
 		var view configurationView
 		c.must(http.StatusOK, "GET", path+"?fresh=1", nil, &view)
 		if !view.Static.Allowed {
 			t.Fatalf("static keys cannot change on a Docker cluster: %s", view.Static.Reason)
+		}
+		if view.Revision != 1 || !maps.Equal(view.Desired.Cluster, values) {
+			t.Errorf("the configuration of the new cluster: revision %d, values %v", view.Revision, view.Desired.Cluster)
 		}
 		partitions := view.key("num.partitions")
 		if !partitions.ReadOnly || partitions.Brokerium == nil || partitions.Brokerium.Value != "6" || partitions.Brokerium.Source != "lab" {
