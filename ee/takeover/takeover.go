@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/edition"
 	"github.com/brokerium/brokerium/internal/nodes"
 	"github.com/brokerium/brokerium/internal/ops"
@@ -46,12 +47,15 @@ type agents interface {
 
 // Service plans and runs takeovers.
 type Service struct {
-	Store *store.Store
-	Nodes agents
+	Store    *store.Store
+	Clusters *cluster.Service
+	Nodes    agents
 }
 
 // New returns the takeover of the nodes that m runs.
-func New(s *store.Store, m *nodes.Manager) *Service { return &Service{Store: s, Nodes: m} }
+func New(s *store.Store, clusters *cluster.Service, m *nodes.Manager) *Service {
+	return &Service{Store: s, Clusters: clusters, Nodes: m}
+}
 
 // OperationTypes returns takeover-nodes.
 func (s *Service) OperationTypes() []ops.OpType {

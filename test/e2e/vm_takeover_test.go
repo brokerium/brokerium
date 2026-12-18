@@ -269,8 +269,9 @@ func TestAgentVMTakeover(t *testing.T) {
 	// Each node runs on brokerium-kafka.service with its own configuration, the release of the
 	// agent and the JMX exporter of Brokerium on the port of the operator's.
 	for i, h := range takeoverHosts {
-		if a, e := unitState(h, "is-active", "kafka.service"), unitState(h, "is-enabled", "kafka.service"); a != "inactive" || e != "disabled" {
-			t.Errorf("kafka.service of %s is %s and %s, want inactive and disabled", h, a, e)
+		// Kafka ends with status 143 on SIGTERM, which the operator's unit does not count as success.
+		if a, e := unitState(h, "is-active", "kafka.service"), unitState(h, "is-enabled", "kafka.service"); (a != "inactive" && a != "failed") || e != "disabled" {
+			t.Errorf("kafka.service of %s is %s and %s, want stopped and disabled", h, a, e)
 		}
 		waitKafkaUnit(t, h, "active", "enabled")
 		props := hostOutput(t, h, "cat", "/var/lib/brokerium-agent/server.properties")
@@ -316,7 +317,7 @@ func TestAgentVMTakeover(t *testing.T) {
 	op = c.run(id, name, "rolling-restart", map[string]any{}, 20*time.Minute)
 	t.Logf("rolling restart after the takeover: %s", op.Summary)
 	for _, h := range takeoverHosts {
-		if a := unitState(h, "is-active", "kafka.service"); a != "inactive" {
+		if a := unitState(h, "is-active", "kafka.service"); a != "inactive" && a != "failed" {
 			t.Errorf("kafka.service of %s is %s after the rolling restart", h, a)
 		}
 	}

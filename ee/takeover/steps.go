@@ -72,11 +72,16 @@ func (s *Service) stepImport(ctx context.Context, x *ops.Exec, raw json.RawMessa
 		Target: x.Cluster.Name, Detail: detail}); err != nil {
 		return nil, err
 	}
+	// Saving the settings gives the cluster a new client; the old one closes.
 	c, err := s.Store.GetCluster(ctx, x.Cluster.ID)
 	if err != nil {
 		return nil, err
 	}
 	x.Cluster = c
+	s.Clusters.Invalidate(c.ID)
+	if x.Client, _, err = s.Clusters.Client(ctx, c.ID); err != nil {
+		return nil, err
+	}
 	return map[string]any{"settings": len(a.Settings), "clusterValues": len(cfg.Cluster), "nodeValues": len(cfg.Brokers), "hosts": a.Hosts}, nil
 }
 

@@ -75,7 +75,7 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	d.Engine.Register(settings.OperationTypes(), settings.StepKinds())
 	if d.Nodes != nil {
 		d.Nodes.NewClusters = settings
-		nodeTakeover := takeover.New(d.Store, d.Nodes)
+		nodeTakeover := takeover.New(d.Store, d.Clusters, d.Nodes)
 		d.Engine.Register(nodeTakeover.OperationTypes(), nodeTakeover.StepKinds())
 	}
 	exts := []api.Extension{
