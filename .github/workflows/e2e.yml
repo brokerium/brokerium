@@ -36,7 +36,7 @@ env:
   OTHER_SCENARIOS: TestStrimzi|TestAgentVMs
   # The scenarios of the Enterprise build (tags e2e,enterprise); the enterprise job fails for one
   # without a job.
-  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems|TestEnterpriseGroupTools|TestEnterpriseConfiguration
+  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems|TestEnterpriseGroupTools|TestEnterpriseConfiguration|TestEnterpriseSecurity
 
 jobs:
   changes:
@@ -409,7 +409,8 @@ jobs:
           docker compose -f deploy/lab/compose.yaml --profile alpha --profile beta --profile delta --profile epsilon \
             up -d --wait postgres alpha-c1 alpha-c2 alpha-c3 alpha-b1 alpha-b2 alpha-b3 beta-c1 beta-b1 \
             delta-zk delta-b1 delta-b2 delta-b3 epsilon-zk epsilon-b1 epsilon-b2 epsilon-b3
-      # TestEnterpriseConfiguration changes a static key of a Docker cluster it creates.
+      # TestEnterpriseConfiguration changes a static key of a Docker cluster it creates, and
+      # TestEnterpriseSecurity creates one with TLS and SASL listeners.
       - name: Agent image for Docker clusters
         run: docker build -f deploy/docker/agent-lab.Dockerfile --build-arg VERSION=ci -t "$BROKERIUM_AGENT_IMAGE" .
       # licensetest makes the server trust the public test signing key, with which the scenarios
