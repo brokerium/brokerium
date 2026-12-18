@@ -69,7 +69,13 @@ func (ca *testCA) serverCertificate(t *testing.T) tls.Certificate {
 
 // runMTLS starts s behind mutual TLS and an agent against it, enrolled as node-1 unless token is
 // set, and returns the result of Run once it returns.
-func runMTLS(t *testing.T, s *statusServer, token bool) <-chan error {
+func runMTLS(t *testing.T, s agentv1.AgentServiceServer, token bool) <-chan error {
+	t.Helper()
+	return runMTLSWith(t, s, token, nil)
+}
+
+// runMTLSWith is runMTLS with prepare changing the agent before it runs.
+func runMTLSWith(t *testing.T, s agentv1.AgentServiceServer, token bool, prepare func(a *Agent)) <-chan error {
 	t.Helper()
 	ca := newTestCA(t)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -104,6 +110,9 @@ func runMTLS(t *testing.T, s *statusServer, token bool) <-chan error {
 		if err := a.saveIdentity(identity{NodeID: "node-1", NodeName: "alpha-b101", Transport: TransportMTLS}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if prepare != nil {
+		prepare(a)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done, finished := make(chan error, 1), make(chan struct{})

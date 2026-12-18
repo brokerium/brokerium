@@ -14,19 +14,19 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/agenthost"
@@ -38,37 +38,50 @@ var versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 // Kafka manages the local Kafka installation and process of a node.
 type Kafka struct {
 	cfg Config
+	log *slog.Logger
 	// root agents write the Kafka unit themselves. Agents without root control the unit of the
 	// installer through sudo and reach the Kafka directories through the kafka group.
 	root      bool
 	run       runFunc
 	systemctl string
 	unitFile  string
-	// proc is the proc file system the agent finds Kafka processes in.
+	// proc is the proc file system the agent finds Kafka processes in, host the root of the host
+	// for the other host facts.
 	proc fs.FS
+	host fs.FS
 
 	mu       sync.Mutex
 	cmd      *exec.Cmd
 	done     chan struct{}
 	lastExit string
 	state    nodeState
-	sizeAt   time.Time
-	size     int64
+	usageAt  time.Time
+	usage    map[string]int64
+	// group is the group of managed files, looked up once.
+	group     int
+	groupOnce sync.Once
 
-	javaOnce sync.Once
-	java     string
+	javaAt time.Time
+	java   string
+	// hostFacts were read last by refreshFacts.
+	hostFacts *agentv1.HostFacts
 }
 
 type nodeState struct {
 	ActiveVersion string            `json:"activeVersion"`
 	Installed     map[string]string `json:"installed"`
 	HeapOpts      string            `json:"heapOpts"`
+	KafkaOpts     string            `json:"kafkaOpts,omitempty"`
+	Logging       *logLimits        `json:"logging,omitempty"`
+	Artifacts     []artifact        `json:"artifacts,omitempty"`
 	Running       bool              `json:"running"`
 }
 
 func newKafka(cfg Config) *Kafka {
-	k := &Kafka{cfg: cfg, state: nodeState{Installed: map[string]string{}}, root: os.Geteuid() == 0,
-		run: runCommand, systemctl: lookSystemctl(), unitFile: filepath.Join(agenthost.UnitDir, kafkaUnit), proc: os.DirFS("/proc")}
+	cfg.setDefaults()
+	k := &Kafka{cfg: cfg, log: slog.New(slog.DiscardHandler), state: nodeState{Installed: map[string]string{}}, root: os.Geteuid() == 0,
+		run: runCommand, systemctl: lookSystemctl(), unitFile: filepath.Join(agenthost.UnitDir, kafkaUnit), proc: os.DirFS("/proc"),
+		host: os.DirFS("/")}
 	if raw, err := os.ReadFile(k.statePath()); err == nil {
 		_ = json.Unmarshal(raw, &k.state)
 	}
@@ -98,19 +111,6 @@ var errAdopted = errors.New("this node was adopted with --kafka-config; its conf
 
 // Adopted reports whether the node runs with an operator-owned configuration.
 func (k *Kafka) Adopted() bool { return k.cfg.KafkaConfig != "" }
-
-// dataDir is the first log directory: from the adopted configuration, else the agent setting.
-func (k *Kafka) dataDir() string {
-	if k.Adopted() {
-		if dirs := readProperty(k.cfg.KafkaConfig, "log.dirs"); dirs != "" {
-			return strings.TrimSpace(strings.Split(dirs, ",")[0])
-		}
-		if dir := readProperty(k.cfg.KafkaConfig, "log.dir"); dir != "" {
-			return dir
-		}
-	}
-	return k.cfg.KafkaDataDir
-}
 
 func (k *Kafka) saveState() {
 	raw, _ := json.MarshalIndent(k.state, "", "  ")
@@ -406,13 +406,29 @@ func extractTarGz(archive, dest string) error {
 	}
 }
 
-// WriteConfig replaces server.properties.
-func (k *Kafka) WriteConfig(props map[string]string, heap string) error {
+// WriteConfig replaces server.properties and the settings of the Kafka process: the heap,
+// KAFKA_OPTS and the limits of its log files. They take effect at the next start.
+func (k *Kafka) WriteConfig(c *agentv1.WriteConfig) error {
 	if k.Adopted() {
 		return errAdopted
 	}
+	props, heap := c.GetProperties(), c.GetHeapOpts()
 	if err := agentcfg.Validate(props, heap); err != nil {
 		return err
+	}
+	if err := k.checkKafkaOpts(c.GetKafkaOpts()); err != nil {
+		return err
+	}
+	var limits *logLimits
+	if l := c.GetLogging(); l != nil {
+		if err := agentcfg.ValidateLogging(l.GetMaxAgeDays(), l.GetMaxFiles()); err != nil {
+			return err
+		}
+		limits = &logLimits{MaxAgeDays: l.GetMaxAgeDays(), MaxFiles: l.GetMaxFiles()}
+	}
+	if dir := c.GetLogDir(); dir != "" && dir != k.logDir() {
+		return fmt.Errorf("the Kafka log directory of this host is %s, not %s: run the install command with BROKERIUM_AGENT_KAFKA_LOG_DIR=%s to move it",
+			k.logDir(), dir, dir)
 	}
 	keys := make([]string, 0, len(props))
 	for key := range props {
@@ -428,7 +444,7 @@ func (k *Kafka) WriteConfig(props map[string]string, heap string) error {
 		return err
 	}
 	k.mu.Lock()
-	k.state.HeapOpts = heap
+	k.state.HeapOpts, k.state.KafkaOpts, k.state.Logging = heap, c.GetKafkaOpts(), limits
 	k.saveState()
 	k.mu.Unlock()
 	return nil
@@ -451,22 +467,28 @@ func (k *Kafka) Format(ctx context.Context, clusterID string, mode agentv1.Forma
 	if err != nil {
 		return strings.TrimSpace(string(out)), err
 	}
-	switch {
-	case k.unprivileged():
-		if err := shareWithGroup(k.dataDir()); err != nil {
-			return strings.TrimSpace(string(out)), fmt.Errorf("opening %s to the kafka group: %w", k.dataDir(), err)
-		}
-	case k.cfg.Process == "systemd" && k.root:
-		// The agent formats as root; the Kafka unit runs as the kafka account.
-		user := k.cfg.KafkaUser
-		if user == "" {
-			user = "kafka"
-		}
-		if chown, cerr := k.run(ctx, nil, "chown", "-R", user, k.dataDir()); cerr != nil {
-			return strings.TrimSpace(string(chown)), fmt.Errorf("chown %s: %w", k.dataDir(), cerr)
+	for _, dir := range k.storageDirs() {
+		switch {
+		case k.unprivileged():
+			if err := shareWithGroup(dir); err != nil {
+				return strings.TrimSpace(string(out)), fmt.Errorf("opening %s to the kafka group: %w", dir, err)
+			}
+		case k.cfg.Process == "systemd" && k.root:
+			// The agent formats as root; the Kafka unit runs as the kafka account.
+			if chown, cerr := k.run(ctx, nil, "chown", "-R", k.kafkaUser(), dir); cerr != nil {
+				return strings.TrimSpace(string(chown)), fmt.Errorf("chown %s: %w", dir, cerr)
+			}
 		}
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// kafkaUser is the account the unit of an agent running as root runs Kafka as.
+func (k *Kafka) kafkaUser() string {
+	if k.cfg.KafkaUser == "" {
+		return agenthost.KafkaAccount
+	}
+	return k.cfg.KafkaUser
 }
 
 // formatArgs builds the kafka-storage.sh format arguments. The cluster id is joined with "=" so
@@ -502,29 +524,37 @@ func (k *Kafka) Start(version string) error {
 	}
 	if k.cfg.Process == "systemd" {
 		if !k.root {
-			return k.startUnit(home)
+			if err := k.startUnit(k.state.ActiveVersion, home); err != nil {
+				return err
+			}
+			k.setAutostart(true)
+			return nil
 		}
-		if err := k.writeUnit(home); err != nil {
+		if err := k.writeUnit(k.state.ActiveVersion, home); err != nil {
 			return err
 		}
 		k.state.Running = true
 		k.saveState()
-		return k.controlUnit("restart")
+		if err := k.controlUnit("restart"); err != nil {
+			return err
+		}
+		k.setAutostart(true)
+		return nil
 	}
 	if k.cmd != nil {
 		return nil
 	}
-	logDir := filepath.Join(k.cfg.DataDir, "logs")
-	_ = os.MkdirAll(logDir, 0o755)
+	env, err := k.kafkaEnv(k.state.ActiveVersion)
+	if err != nil {
+		return err
+	}
+	_ = os.MkdirAll(k.logDir(), 0o755)
 	out, err := os.Create(filepath.Join(k.cfg.DataDir, "kafka.out"))
 	if err != nil {
 		return err
 	}
 	cmd := exec.Command(filepath.Join(home, "bin", "kafka-server-start.sh"), k.configPath()) //nolint:gosec // the installed Kafka release
-	cmd.Env = append(os.Environ(), "LOG_DIR="+logDir)
-	if k.state.HeapOpts != "" {
-		cmd.Env = append(cmd.Env, "KAFKA_HEAP_OPTS="+k.state.HeapOpts)
-	}
+	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -572,6 +602,8 @@ func (k *Kafka) stop(timeout time.Duration, keepDesired bool) error {
 		k.state.Running = false
 		k.saveState()
 		k.mu.Unlock()
+		// Disabled first: a reboot must not start a node that Brokerium stopped.
+		k.setAutostart(false)
 		return k.controlUnit("stop")
 	}
 	cmd, done := k.cmd, k.done
@@ -594,7 +626,8 @@ func (k *Kafka) stop(timeout time.Duration, keepDesired bool) error {
 	}
 }
 
-// Wipe deletes the Kafka data directory contents after stopping Kafka.
+// Wipe deletes the contents of every data directory and of the metadata directory after stopping
+// Kafka.
 func (k *Kafka) Wipe(confirm, nodeName string) error {
 	if confirm != nodeName || nodeName == "" {
 		return errors.New("wipe requires confirm to equal the node name")
@@ -605,19 +638,26 @@ func (k *Kafka) Wipe(confirm, nodeName string) error {
 	if err := k.Stop(2 * time.Minute); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(k.cfg.KafkaDataDir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(k.cfg.KafkaDataDir, e.Name())); err != nil {
-			if k.unprivileged() && errors.Is(err, fs.ErrPermission) {
-				return fmt.Errorf("%w: the agent deletes Kafka data through the kafka group; run the install script again to give the group access to %s",
-					err, k.cfg.KafkaDataDir)
-			}
+	for _, dir := range k.storageDirs() {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
 			return err
 		}
+		for _, e := range entries {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				if k.unprivileged() && errors.Is(err, fs.ErrPermission) {
+					return fmt.Errorf("%w: the agent deletes Kafka data through the kafka group; run the install script again to give the group access to %s",
+						err, dir)
+				}
+				return err
+			}
+		}
 	}
+	k.mu.Lock()
+	k.usageAt = time.Time{}
+	k.mu.Unlock()
 	return nil
 }
 
@@ -633,6 +673,8 @@ func (k *Kafka) Status() *agentv1.NodeStatus {
 		st.InstalledVersions = append(st.InstalledVersions, v)
 	}
 	systemd := k.cfg.Process == "systemd"
+	artifacts := slices.Clone(k.state.Artifacts)
+	logging := k.state.Logging
 	k.mu.Unlock()
 	if systemd {
 		_, err := k.run(context.Background(), nil, k.systemctl, "is-active", "--quiet", kafkaUnit)
@@ -641,36 +683,58 @@ func (k *Kafka) Status() *agentv1.NodeStatus {
 	}
 	sort.Strings(st.InstalledVersions)
 	st.KafkaDataDir = k.dataDir()
-	st.Meta = readMeta(filepath.Join(st.KafkaDataDir, "meta.properties"))
+	st.Paths = k.paths()
+	st.Meta = readMeta(filepath.Join(k.metaDir(), "meta.properties"))
 	st.ProcessRoles = readProperty(k.configPath(), "process.roles")
-	var fs unix.Statfs_t
-	if unix.Statfs(st.KafkaDataDir, &fs) == nil {
-		st.DiskFreeBytes = int64(uint64(fs.Bavail) * uint64(fs.Bsize)) //nolint:unconvert,gosec // field types differ between Linux and macOS; disks are far below 2^63 bytes
+	st.Directories = k.directories()
+	for i, d := range st.Directories {
+		st.DataBytes += d.GetUsedBytes()
+		if i == 0 || d.GetFreeBytes() < st.DiskFreeBytes {
+			st.DiskFreeBytes = d.GetFreeBytes()
+		}
 	}
-	st.DataBytes = k.dataBytes()
 	st.JavaVersion = k.javaVersion()
 	st.Adopted = k.Adopted()
 	st.KafkaProcess, st.ForeignKafka = procFS{k.proc}.kafkaProcesses(int(st.Pid))
+	for _, a := range artifacts {
+		st.Artifacts = append(st.Artifacts, &agentv1.InstalledArtifact{Kind: a.Kind, Version: a.Version, Path: a.Path, Sha256: a.SHA256})
+	}
+	if logging != nil && !st.Adopted {
+		st.Logging = &agentv1.KafkaLogging{MaxAgeDays: logging.MaxAgeDays, MaxFiles: logging.MaxFiles}
+	}
 	return st
 }
 
 var javaVersionRe = regexp.MustCompile(`version "([^"]+)"`)
 
-// javaVersion reports the runtime the Kafka scripts pick (JAVA_HOME first, then PATH).
+// javaVersion reports the runtime the Kafka scripts pick (JAVA_HOME first, then PATH). It is
+// read again with the host facts, so a Java update shows up without restarting the agent.
 func (k *Kafka) javaVersion() string {
-	k.javaOnce.Do(func() {
-		bin := "java"
-		if home := os.Getenv("JAVA_HOME"); home != "" {
-			bin = filepath.Join(home, "bin", "java")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, bin, "-version").CombinedOutput() //nolint:gosec // the Java runtime the Kafka scripts use
-		if err == nil {
-			k.java = parseJavaVersion(string(out))
-		}
-	})
-	return k.java
+	k.mu.Lock()
+	cached, at := k.java, k.javaAt
+	k.mu.Unlock()
+	if !at.IsZero() && time.Since(at) < factsInterval {
+		return cached
+	}
+	return k.readJavaVersion()
+}
+
+// readJavaVersion runs java -version.
+func (k *Kafka) readJavaVersion() string {
+	bin := "java"
+	if home := os.Getenv("JAVA_HOME"); home != "" {
+		bin = filepath.Join(home, "bin", "java")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var java string
+	if out, err := exec.CommandContext(ctx, bin, "-version").CombinedOutput(); err == nil { //nolint:gosec // the Java runtime the Kafka scripts use
+		java = parseJavaVersion(string(out))
+	}
+	k.mu.Lock()
+	k.java, k.javaAt = java, time.Now()
+	k.mu.Unlock()
+	return java
 }
 
 func parseJavaVersion(out string) string {
@@ -678,28 +742,6 @@ func parseJavaVersion(out string) string {
 		return m[1]
 	}
 	return ""
-}
-
-func (k *Kafka) dataBytes() int64 {
-	k.mu.Lock()
-	if time.Since(k.sizeAt) < time.Minute {
-		defer k.mu.Unlock()
-		return k.size
-	}
-	k.mu.Unlock()
-	var total int64
-	_ = filepath.WalkDir(k.dataDir(), func(_ string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if info, err := d.Info(); err == nil {
-				total += info.Size()
-			}
-		}
-		return nil
-	})
-	k.mu.Lock()
-	k.size, k.sizeAt = total, time.Now()
-	k.mu.Unlock()
-	return total
 }
 
 func readMeta(path string) *agentv1.MetaProperties {
@@ -742,8 +784,9 @@ func readProperty(path, name string) string {
 }
 
 // Resume starts Kafka after an agent or host restart if it was running before. Kafka under
-// systemd outlives agent restarts, so its unit starts only when it is not active, as after a
-// host reboot: the unit is not enabled, because a node the server stopped must stay stopped.
+// systemd outlives agent restarts, and its enabled unit starts with the host, so the unit starts
+// only when it is not active: after a reboot of a host whose unit is not enabled, for example
+// because the sudo rules for autostart are missing.
 func (k *Kafka) Resume() error {
 	k.mu.Lock()
 	running, systemd := k.state.Running, k.cfg.Process == "systemd"

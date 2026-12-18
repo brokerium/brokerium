@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brokerium/brokerium/internal/agentcaps"
 	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/kafka"
@@ -423,7 +424,7 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 		return nil, fmt.Errorf("advertised host of %s: %w", n.Name, err)
 	}
 	docker := x.Cluster.Provider == store.ProviderDocker
-	dataDir, err := dataDirOf(docker, n)
+	dirs, err := dirsOf(docker, n)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +433,7 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	props := renderProperties(s, docker, a.Role, host, dataDir, a.NodeID, a.Rack, kind, quorum)
+	props := renderProperties(s, docker, a.Role, host, dirs, a.NodeID, a.Rack, kind, quorum)
 	heap := s.BrokerHeap
 	if a.Role == RoleController {
 		heap = s.ControllerHeap
@@ -440,11 +441,21 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if err := agentcfg.Validate(props, heap); err != nil {
 		return nil, fmt.Errorf("configuration of %s: %w", a.Name, err)
 	}
+	// Agents before 0.5.0 ignore the limits of the log files and LOG_DIR.
 	if _, err := m.send(ctx, a, &agentv1.Command{Action: &agentv1.Command_WriteConfig{WriteConfig: &agentv1.WriteConfig{
-		Properties: props, HeapOpts: heap}}}, time.Minute); err != nil {
+		Properties: props, HeapOpts: heap, Logging: boundedLogs, LogDir: dirs.logs}}}, time.Minute); err != nil {
 		return nil, err
 	}
-	return map[string]any{"quorumKind": kind, "quorum": quorum, "advertisedHost": host, "dataDir": dataDir}, nil
+	detail := map[string]any{"quorumKind": kind, "quorum": quorum, "advertisedHost": host, "dataDir": props["log.dirs"]}
+	if dirs.metadata != "" {
+		detail["metadataDir"] = dirs.metadata
+	}
+	if RequireCapability(n, agentcaps.Logging) == nil {
+		detail["logFiles"] = fmt.Sprintf("rolled files kept %d days, at most %d per log", boundedLogs.GetMaxAgeDays(), boundedLogs.GetMaxFiles())
+	} else {
+		detail["logFiles"] = "the logging configuration of the Kafka release: the agent before 0.5.0 does not bound the log files"
+	}
+	return detail, nil
 }
 
 func (m *Manager) stepFormat(ctx context.Context, x *ops.Exec, raw json.RawMessage) (any, error) {
