@@ -20,7 +20,7 @@ function Rows({ rows }: { rows: DetailRow[] }) {
               </Text>
             </Table.Td>
             <Table.Td>
-              <Text size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>
+              <Text size="sm" ff="monospace" style={{ overflowWrap: 'anywhere' }}>
                 {r.value}
               </Text>
             </Table.Td>
@@ -91,7 +91,7 @@ export function NodeDetailsModal({ node, onClose }: { node: AgentNode; onClose: 
             <>
               <Rows rows={hostFactRows(facts, node.status.javaVersion)} />
               {facts.kafkaJars.length > 0 && (
-                <Text size="xs" c="dimmed" style={{ wordBreak: 'break-all' }}>
+                <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
                   Kafka jars: {facts.kafkaJars.join(', ')}
                 </Text>
               )}
