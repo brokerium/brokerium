@@ -24,7 +24,7 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) ListClusters(context.Context) ([]*store.Cluster, error) {
-	return []*store.Cluster{{ID: "c1"}}, nil
+	return []*store.Cluster{{ID: "c1", Name: "lab"}}, nil
 }
 
 func (f *fakeStore) ListNodes(context.Context, string) ([]*store.Node, error) {

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/brokerium/brokerium/ee/monitoring/exposition"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/store"
 )
@@ -82,10 +83,11 @@ func newService(st stateStore, clusters clusterViews, log *slog.Logger) *Service
 		pending: map[string]*cluster.View{}, written: map[string]map[string]time.Time{}, wake: make(chan struct{}, 1)}
 }
 
-// Start subscribes to the refreshes of the clusters and records their findings in the
-// background until ctx ends.
+// Start subscribes to the refreshes of the clusters, records their findings in the background
+// until ctx ends and adds the problems to the metrics of GET /metrics.
 func (s *Service) Start(ctx context.Context) {
 	s.clusters.OnRefresh(s.observe)
+	exposition.Register("problems", s.collectMetrics)
 	go s.run(ctx)
 }
 
@@ -148,7 +150,7 @@ func (s *Service) findings(ctx context.Context, v *cluster.View) ([]Finding, err
 	if err != nil {
 		return nil, fmt.Errorf("listing the nodes: %w", err)
 	}
-	findings := Evaluate(&Input{View: v, Nodes: nodes, Now: s.now()})
+	findings := Evaluate(&Input{View: v, BrokerConfigs: v.BrokerConfigs(), Nodes: nodes, Now: s.now()})
 	s.mu.Lock()
 	if cur, ok := s.latest[id]; !ok || !cur.viewAt.After(v.UpdatedAt) {
 		s.latest[id] = evaluation{viewAt: v.UpdatedAt, findings: findings}
@@ -295,12 +297,8 @@ type Counts struct {
 	EvaluatedAt time.Time `json:"evaluatedAt"`
 }
 
-// Counts returns the counts of the problems of every cluster.
-func (s *Service) Counts(ctx context.Context) ([]Counts, error) {
-	views, err := s.clusters.Views(ctx, time.Minute)
-	if err != nil {
-		return nil, err
-	}
+// mutedProblems returns the problems muted now by cluster id and fingerprint.
+func (s *Service) mutedProblems(ctx context.Context) (map[string]bool, error) {
 	states, err := s.store.ProblemStates(ctx, "")
 	if err != nil {
 		return nil, err
@@ -311,6 +309,19 @@ func (s *Service) Counts(ctx context.Context) ([]Counts, error) {
 		if st.MutedUntil != nil && st.MutedUntil.After(now) {
 			muted[st.ClusterID+"/"+st.Fingerprint] = true
 		}
+	}
+	return muted, nil
+}
+
+// Counts returns the counts of the problems of every cluster.
+func (s *Service) Counts(ctx context.Context) ([]Counts, error) {
+	views, err := s.clusters.Views(ctx, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	muted, err := s.mutedProblems(ctx)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]Counts, 0, len(views))
 	for _, v := range views {

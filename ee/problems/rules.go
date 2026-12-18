@@ -23,6 +23,8 @@ import (
 // Input is what the rules read.
 type Input struct {
 	View *cluster.View
+	// BrokerConfigs are the configurations of the brokers by broker id, as the view keeps them.
+	BrokerConfigs map[int32][]kafka.ConfigEntry
 	// Nodes are the agent nodes assigned to the cluster.
 	Nodes []*store.Node
 	Now   time.Time
@@ -59,7 +61,8 @@ var internalTopics = map[string]struct{ loss, setting string }{
 type rule func(in *Input, add func(Finding))
 
 var rules = []rule{topicReplication, consumerOffsetsPartitions, brokersWithoutReplicas, replicaSkew, dataSkew,
-	agentsNotSeen, healthIssues}
+	agentsNotSeen, brokerConfigsDiffer, brokerVersionsDiffer, metadataVersionBehind, interBrokerProtocolBehind,
+	plaintextOpen, saslPlainCleartext, internalTopicSettings, healthIssues}
 
 // Evaluate runs the rules on the input and returns the findings, the most severe first.
 func Evaluate(in *Input) []Finding {
@@ -347,7 +350,7 @@ func replicaSkew(in *Input, add func(Finding)) {
 		Title: "Replicas spread unevenly",
 		Explanation: fmt.Sprintf("Brokers hold %.0f replicas on average, but %s hold more than %.1f times as many. Brokers "+
 			"with more replicas serve more requests and leave more partitions under-replicated when they fail.",
-			mean, brokerList(skewed), replicaSkewRatio),
+			mean, brokerList(idsOf(skewed)), replicaSkewRatio),
 		Evidence:       evidence,
 		Recommendation: "Rebalance the cluster.",
 		Fixes:          rebalance(in.View.Capabilities)})
@@ -379,7 +382,7 @@ func dataSkew(in *Input, add func(Finding)) {
 	add(Finding{Code: "data-skew", Severity: SeverityWarning, Object: clusterObject(in),
 		Title: "Data spread unevenly",
 		Explanation: fmt.Sprintf("Brokers hold %s of data on average, but %s hold more than %.1f times as much. Their disks "+
-			"fill first, and replacing them copies more data.", ops.HumanBytes(int64(mean)), brokerList(skewed), dataSkewRatio),
+			"fill first, and replacing them copies more data.", ops.HumanBytes(int64(mean)), brokerList(idsOf(skewed)), dataSkewRatio),
 		Evidence:       evidence,
 		Recommendation: "Rebalance the cluster.",
 		Fixes:          rebalance(in.View.Capabilities)})
@@ -389,16 +392,20 @@ func clusterObject(in *Input) Object {
 	return Object{Kind: ObjectCluster, ID: in.View.Cluster.ID, Name: in.View.Cluster.Name}
 }
 
-// brokerList names brokers: "broker 101" or "brokers 101 and 102".
-func brokerList(brokers []kafka.Broker) string {
-	ids := make([]string, len(brokers))
-	for i, b := range brokers {
-		ids[i] = strconv.Itoa(int(b.ID))
-	}
+// brokerList names brokers: "broker 101" or "brokers 101, 102 and 103".
+func brokerList(ids []int32) string {
 	if len(ids) == 1 {
-		return "broker " + ids[0]
+		return "broker " + andList(ids)
 	}
-	return "brokers " + strings.Join(ids[:len(ids)-1], ", ") + " and " + ids[len(ids)-1]
+	return "brokers " + andList(ids)
+}
+
+func idsOf(brokers []kafka.Broker) []int32 {
+	ids := make([]int32, len(brokers))
+	for i, b := range brokers {
+		ids[i] = b.ID
+	}
+	return ids
 }
 
 // agentsNotSeen finds the nodes of the cluster whose agent was not seen for more than a day.
@@ -481,7 +488,14 @@ var healthGuide = map[string]struct{ title, recommendation string }{
 		"Enroll the node again with a new join token."},
 	"agent_certificate_expiring": {"Agent certificate not renewed",
 		"Check that the agent is connected and at least version 0.2.0, so that it renews its certificate."},
+	"no_controller": {"No active controller",
+		"Check ZooKeeper and the brokers: a ZooKeeper-based cluster needs one broker as its active controller."},
+	"unsupported_version": {"Kafka release not supported",
+		"Upgrade these brokers to Kafka 3.5 or later, the oldest release Brokerium supports."},
 }
+
+// explainedHealth are the health issues that a rule of their own explains with more detail.
+var explainedHealth = map[string]bool{"mixed_versions": true}
 
 // healthIssues turns every health issue of the cluster into a finding, one per issue code.
 func healthIssues(in *Input, add func(Finding)) {
@@ -489,6 +503,9 @@ func healthIssues(in *Input, add func(Finding)) {
 	messages := map[string][]string{}
 	severity := map[string]string{}
 	for _, i := range in.View.Health.Issues {
+		if explainedHealth[i.Code] {
+			continue
+		}
 		if _, ok := messages[i.Code]; !ok {
 			codes = append(codes, i.Code)
 		}
@@ -514,14 +531,18 @@ func healthIssues(in *Input, add func(Finding)) {
 
 // sentence starts a message with a capital letter and ends it with a period.
 func sentence(s string) string {
-	s = strings.TrimSpace(s)
+	s = capitalize(strings.TrimSpace(s))
+	if s != "" && !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
+}
+
+// capitalize starts a text with a capital letter.
+func capitalize(s string) string {
 	if s == "" {
 		return s
 	}
 	r, size := utf8.DecodeRuneInString(s)
-	s = string(unicode.ToUpper(r)) + s[size:]
-	if !strings.HasSuffix(s, ".") {
-		s += "."
-	}
-	return s
+	return string(unicode.ToUpper(r)) + s[size:]
 }

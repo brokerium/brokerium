@@ -15,8 +15,10 @@ authentication. Operators find these by reading configurations by hand, cluster 
 ## Decision
 
 - **Package.** `ee/problems` (Enterprise feature `problems`) evaluates rules after every
-  snapshot of a cluster. Rules read the snapshot, the health issues, the configurations of all
-  brokers (DescribeConfigs, refreshed every 5 minutes and cached), the nodes and their agents.
+  snapshot of a cluster. Rules read the snapshot with the version and the mode of every broker,
+  the health issues, the configurations of all brokers (DescribeConfigs, refreshed every 5
+  minutes and cached on the cluster view, [ADR 0022](0022-kafka-versions-and-modes.md)), the
+  nodes and their agents. They work on KRaft and on ZooKeeper-based clusters.
 - **Finding.** A stable code (for example `topic-rf-below-min-isr`), a severity (`critical`,
   `warning`, `info`), the object (cluster, broker, topic or node), a title, an explanation, the
   evidence (the values that triggered it), a recommendation and fixes: none, one, or alternatives
@@ -43,12 +45,17 @@ authentication. Operators find these by reading configurations by hand, cluster 
     it);
   - alive brokers without replicas, and data or replicas skewed between brokers;
   - configurations that differ between brokers, except per-broker keys such as ids, listeners,
-    log directories, racks and TLS stores;
-  - brokers on different versions; a metadata.version or inter.broker.protocol.version behind the
-    software;
-  - PLAINTEXT listeners while the authorizer allows everyone without ACLs; SASL PLAIN without TLS;
+    log directories, racks and TLS stores, the roles of combined nodes, cordons, throttles,
+    sensitive keys and keys at their default on every broker, whose defaults change between
+    releases;
+  - brokers on different versions; a metadata.version below the level of the brokers (KRaft,
+    once every broker runs one release) or an inter.broker.protocol.version behind the software
+    (ZooKeeper);
+  - PLAINTEXT listeners other than controller listeners without an authorizer or while it allows
+    everyone without ACLs; SASL PLAIN without TLS;
   - agents not seen for more than a day;
-  - the current health issues, so the tab lists everything in one place.
+  - the current health issues, so the tab lists everything in one place, except `mixed_versions`,
+    which the version rule explains.
 - **Fixes.** A fix names an operation and its parameters. The dashboard opens the parameters
   filled in, still editable, and then the plan preview; the usual confirmation, steps, health
   gates and audit apply. The health gates of `change-replication-factor` do not count the
@@ -68,6 +75,9 @@ authentication. Operators find these by reading configurations by hand, cluster 
   audit log records.
 - **Dashboard.** A Problems tab for every cluster and a problems column on the overview, both in
   `web/src/ee`.
+- **Metrics.** `brokerium_cluster_problems{cluster,code,severity}` on `GET /metrics`
+  ([ADR 0024](0024-monitoring-through-prometheus.md)) counts the findings that are not muted,
+  from the latest evaluations and without calls to Kafka, while the license covers problems.
 
 ## Consequences
 
