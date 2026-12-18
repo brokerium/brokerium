@@ -464,8 +464,8 @@ func securityWarnings(ls Listeners, sec Security) []string {
 		}
 	}
 	if sec.Certificates == CertificatesNodes && ls.usesTLS() {
-		out = append(out, "Brokerium does not renew certificates you uploaded for the nodes: upload new ones before they expire "+
-			"and restart the nodes")
+		out = append(out, "Brokerium does not renew certificates you uploaded for the nodes: upload new ones before they expire; "+
+			"running nodes load them without a restart")
 	}
 	return out
 }
