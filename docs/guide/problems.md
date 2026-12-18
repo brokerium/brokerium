@@ -59,7 +59,7 @@ Severities:
 | `host-kafka-jars-mixed` | warning | The `libs` directory of the Kafka installation that a node runs has Kafka jars of several releases, for example `kafka-clients-3.9.0.jar` and `kafka-clients-3.9.1.jar` after a release was copied over another one. | None: delete the jars of the other releases, or install the release again into an empty directory. |
 | `host-socket-buffers-capped` | warning | `socket.send.buffer.bytes` above `net.core.wmem_max`, or `socket.receive.buffer.bytes` or `replica.socket.receive.buffer.bytes` above `net.core.rmem_max`, on the host of a broker: Linux caps the buffers silently. | None: raise the kernel limits with `sysctl`, or lower the buffers of Kafka. |
 | `host-log-dir-growing` | warning | The Kafka log directory (`LOG_DIR`) of a node gains more than 1 GiB a day, measured over at least 50 minutes of the consecutive host facts of the last hour. | None: find the logger that writes so much, and keep fewer rolled files with the [log limits](configuration.md#kafka-logs). |
-| `host-java-old` | warning | A node runs Kafka on a Java release older than the oldest one its Kafka line runs on (`internal/kafkacompat`): Java 11 for 3.x, Java 17 for 4.x. | None: install a supported Java and restart the node. |
+| `host-java-old` | warning | A node runs Kafka on a Java release older than the oldest one Brokerium accepts for its Kafka line (`internal/kafkacompat`): Java 11 for 3.x, whose Java 8 is deprecated since Kafka 3.0, and Java 17 for 4.x. | None: install a supported Java and restart the node. |
 | `host-kernel-old` | info | A host runs a Linux kernel older than 4.18, the kernel of Red Hat Enterprise Linux 8 and the oldest line of the distributions that still have standard support. | None: move the host to a supported release. |
 | `host-autostart-off` | warning | Kafka runs on a node whose unit `brokerium-kafka.service` is not `enabled`, so systemd does not start it when the host boots. | None: run the install command of the Nodes page on the host again, or `systemctl enable` the unit. |
 | `host-max-map-count-low` | warning, critical | The memory maps that the log segments of a broker need, estimated below, exceed 80 % of `vm.max_map_count` of its host (warning) or all of it (critical). | None: raise `vm.max_map_count`, for example to 262144. |
@@ -99,8 +99,8 @@ Notes on the rules:
   index, and the segments of a replica as its size divided by `segment.bytes` of its topic (1 GiB
   by default), at least one per replica. Segments that roll by time (`segment.ms`) make more of
   them, so the estimate is a lower bound; the JVM needs some thousand maps of its own on top.
-- `host-java-old` compares the Java release that runs Kafka with the oldest one that its line runs
-  on; Java releases that the documentation of the line does not list, but that run it, pass.
+- `host-java-old` compares the Java release that runs Kafka with the oldest one that Brokerium
+  accepts for its line; newer Java releases that the documentation of the line does not list pass.
 - Kafka shows `allow.everyone.if.no.acl.found` and `super.users` as sensitive, without their
   values. When Brokerium connects to a cluster over PLAINTEXT without credentials, it is
   `User:ANONYMOUS` like every client of a PLAINTEXT listener, and reading the broker configurations
