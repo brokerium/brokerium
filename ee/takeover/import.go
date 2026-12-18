@@ -69,7 +69,7 @@ var performanceDefaults = []string{"-server", "-XX:+UseG1GC", "-XX:MaxGCPauseMil
 
 var (
 	versionRe  = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
-	exporterRe = regexp.MustCompile(`^-javaagent:(\S*/)?jmx_prometheus_javaagent-[^/]*\.jar=(.+)$`)
+	exporterRe = regexp.MustCompile(`^-javaagent:(\S*/)?jmx_prometheus_javaagent[^/]*\.jar=(.+)$`)
 )
 
 // endpoint is an entry of listeners or advertised.listeners.
