@@ -133,8 +133,10 @@ messages carry the authenticity instead ([ADR 0017](../adr/0017-agent-transport-
 
 ## Clusters that Brokerium creates
 
-Clusters that Brokerium creates on agent hosts or in Docker accept clients without
-authentication:
+Clusters that Brokerium creates on agent hosts or in Docker get the listeners of Apache Kafka
+unless they are created with listeners of their own
+([Brokerium Enterprise](#listeners-tls-and-sasl-of-created-clusters)). With these defaults they
+accept clients without authentication:
 
 - Every listener, for clients, between brokers and of the controllers, is `PLAINTEXT`: traffic
   is neither encrypted nor authenticated.
@@ -144,9 +146,122 @@ authentication:
   create, but super users pass every check.
 
 Keep the hosts of such clusters on a network that only trusted clients reach, for example with
-firewall rules for ports 9092 and 9093. TLS and SASL listeners for created clusters are planned
-(see the [roadmap](../ROADMAP.md)). Clusters you register and nodes you adopt keep the listeners
-and the authorization of their own configuration.
+firewall rules for ports 9092 and 9093. Clusters you register and nodes you adopt keep the
+listeners and the authorization of their own configuration.
+
+## Listeners, TLS and SASL of created clusters
+
+With Brokerium Enterprise (feature `security`), agent and Docker clusters can be created with
+listeners, ports, bind addresses, TLS and SASL of your choice
+([ADR 0026](../adr/0026-listeners-and-security.md)). The **Listeners and security** section of
+**Create on hosts with agents** and **Create in Docker** chooses them, and `bootstrap-cluster`
+takes them as `listeners` and `security`
+([creating clusters with listeners](clusters.md#listeners-tls-and-sasl-of-new-clusters)). The
+Community edition refuses them with 403 `license_required`. Clusters keep the listeners they were
+created with: moving a running cluster to other listeners (`change-listeners`) is planned.
+
+### Listeners
+
+- **Client listeners**: up to eight, each with a name (`[A-Z][A-Z0-9_]*`, not `CONTROLLER`, and
+  on Docker clusters not `EXTERNAL`), its own port from 1024, a protocol (`PLAINTEXT`, `SSL`,
+  `SASL_PLAINTEXT`, `SASL_SSL`), the mechanisms of SASL listeners (`PLAIN`, `SCRAM-SHA-256`,
+  `SCRAM-SHA-512`) and for TLS listeners whether clients present certificates (`clientAuth`:
+  `none`, `requested` or `required`, as `ssl.client.auth`).
+- **Inter-broker listener**: the client listener that brokers connect to each other on.
+- **Controller listener**: `CONTROLLER` with its port and `PLAINTEXT`, SASL with `PLAIN`, or
+  `SSL` with client certificates. SCRAM is refused there: controllers cannot check SCRAM
+  credentials when they connect to each other, since these live in the metadata log they have not
+  read yet (KAFKA-15513).
+- **Bind addresses**: the listeners of a node bind to `0.0.0.0` or, on agent clusters, to one of
+  the addresses its agent reports. Nodes advertise their advertised host either way.
+
+The defaults are those of Apache Kafka: `PLAINTEXT` on 9092 for clients and brokers and on 9093
+for the controllers. Nodes of Docker clusters also publish the listener Brokerium connects to on
+localhost, as `EXTERNAL` from the port base of the cluster and with the security of that
+listener, so the ports of the other listeners stay outside the port base to the port base plus
+999.
+
+### The Kafka CA and certificates
+
+Brokerium keeps a Kafka CA per installation, apart from the CA of the agents: an ECDSA P-256 key
+and a certificate valid for ten years, sealed in the database. For the TLS listeners it issues a
+certificate per node, valid for a year, with the advertised host, the host name and the
+addresses of the node; Kafka reads certificates and keys as PEM (`ssl.keystore.type=PEM`).
+Instead, `security.certificates` takes certificates you upload:
+
+- `ca`: your CA certificate with its key, from which Brokerium issues the certificates of the
+  nodes.
+- `nodes` (agent clusters only): a certificate with its key per node, and the CA certificates
+  that issued them.
+
+The Security tab of the cluster lists its listeners, the CA and the certificate of each node with
+its expiry and renewal, and offers the CA certificate for the truststores of clients, also as
+`GET /api/v1/clusters/{id}/security/ca.pem`.
+
+### Renewal without restarts
+
+Once an hour Brokerium renews the certificates it issued that expire within 30 days (after two
+thirds of shorter lifetimes), whatever the state of the license, writes them to the nodes and
+makes Kafka load them without a restart: it sets the keystore location of each TLS listener
+again through `IncrementalAlterConfigs` (KAFKA-7429), for brokers through the cluster and for
+controllers through the controller listener. **Renew now** in the Security tab, or
+`POST /api/v1/clusters/{id}/security/renew`, renews them all at once and reports for each node
+whether it got and loaded a new certificate (audited as `cluster.certificates.renew`). Brokerium
+does not renew certificates you uploaded for the nodes: upload new ones before they expire, and
+the running nodes load them the same way.
+
+### SCRAM and PLAIN users
+
+Brokerium creates SASL users with generated passwords for itself (`brokerium-admin`) and, when
+the nodes authenticate to each other with SASL, for the brokers (`brokerium-broker`). The users
+listed in `security.users` are created too: their names must not start with `brokerium-`, and
+their passwords are uploaded first with `PUT /api/v1/clusters/{id}/security/uploads`, audited as
+`cluster.security.uploads` with names, never passwords.
+
+- **SCRAM**: the credentials of these users for each SCRAM mechanism of the listeners are
+  written when the storage of the nodes is formatted (`kafka-storage format --add-scram`,
+  KIP-900), so the cluster starts with them. Further SCRAM users are managed in the Security tab
+  like in any cluster.
+- **PLAIN**: Kafka checks PLAIN passwords against the JAAS configuration of the listener, which
+  Brokerium renders with these users when the cluster is created. The plan warns about `PLAIN`
+  without TLS, since anyone on the network can read the passwords.
+
+### Authorization
+
+As soon as a client listener authenticates its clients:
+
+- `allow.everyone.if.no.acl.found=false`: clients reach only what ACLs allow them, unless
+  `security.allowEveryoneIfNoAcl` keeps it `true`.
+- `super.users` lists `User:brokerium-admin`, `User:brokerium-broker` and the certificate
+  principals of the nodes and of Brokerium where they authenticate with certificates. These
+  principals are `User:` with the distinguished name of the certificate
+  (`ssl.principal.mapping.rules`); the certificates Brokerium issues name the cluster, so that the
+  nodes of one cluster are no super users of another one with the same CA.
+- `User:ANONYMOUS` stays a super user while the nodes connect to each other without
+  authentication on the inter-broker or the controller listener, and the plan warns about it:
+  whoever reaches such a listener can do anything there.
+
+Without authentication on any client listener, the cluster behaves like the defaults above, and
+the plan says so.
+
+### The connection of Brokerium
+
+When the cluster is created, its connection in Brokerium (the `registration` of
+`GET /api/v1/clusters/{id}/security`) moves to the listener that Brokerium can authenticate on
+best: SASL with TLS, TLS with a client certificate when Brokerium issues the certificates, SASL
+without TLS, SCRAM before PLAIN. Brokerium connects as `brokerium-admin`, with its password or a
+client certificate issued for it, and trusts the CA of the cluster; listeners without
+authentication serve only when no client listener authenticates. When Brokerium can authenticate
+on none of the client listeners, for example because they accept only certificates you uploaded,
+the plan is refused.
+
+### Secrets
+
+The passwords, the keys of the certificates and the JAAS configurations are sealed in the
+database and reach an agent only encrypted for its node
+([ADR 0027](../adr/0027-agent-commands-for-0-5.md)), so the insecure agent transport does not
+reveal them either. The agent writes them readable for the `kafka` group only, and
+`server.properties` with mode `0640`.
 
 ## Docker clusters
 

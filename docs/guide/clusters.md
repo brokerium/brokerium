@@ -239,6 +239,38 @@ of Kafka's ids and must not belong to a cluster Brokerium knows
 ([new clusters](configuration.md#new-clusters)). The Community edition refuses both with 403
 `license_required`; its clusters start with the defaults above and a generated id.
 
+### Listeners, TLS and SASL of new clusters
+
+With Brokerium Enterprise (feature `security`), the same forms have a **Listeners and security**
+section that starts with the listeners of Apache Kafka, `PLAINTEXT` on 9092 and on 9093 for the
+controllers: the client listeners with their names, ports, protocols, SASL mechanisms and client
+certificates, the inter-broker listener, the port and protocol of the controller listener, on
+agent clusters the address each node binds to, where the certificates come from (the Kafka CA of
+Brokerium, your CA or, on agent clusters, a certificate of your own per node) and the SASL users
+with their passwords. The plan lists the listeners and warns about listeners without
+authentication and `PLAIN` without TLS; once the nodes run, Brokerium connects to the cluster on
+its most secure listener. Through the API, upload the passwords of the users (and a CA or
+certificates of your own) first, then plan `bootstrap-cluster` with `listeners` and `security`:
+
+```bash
+api -X PUT -d '{"users": [{"name": "orders-app", "password": "<password>"}]}' \
+  https://brokerium.example.com/api/v1/clusters/<cluster id>/security/uploads
+api -d '{"type": "bootstrap-cluster", "params": {"controllers": 3, "brokers": 3, "version": "4.4.0",
+      "listeners": {"clients": [
+          {"name": "CLIENT", "port": 9092, "protocol": "SASL_SSL", "mechanisms": ["SCRAM-SHA-512"]},
+          {"name": "INTERNAL", "port": 9094, "protocol": "SSL", "clientAuth": "required"}],
+        "interBroker": "INTERNAL",
+        "controller": {"port": 9093, "protocol": "SSL", "clientAuth": "required"}},
+      "security": {"users": ["orders-app"]}}}' \
+  https://brokerium.example.com/api/v1/clusters/<cluster id>/operations
+```
+
+On agent clusters, `listeners.bind` maps the ids of nodes to the address they bind to, one of the
+`addresses` their agents report. The [Security](security.md#listeners-tls-and-sasl-of-created-clusters)
+guide explains the listeners, the certificates and their renewal, the users, the authorization and
+the connection of Brokerium. The Community edition refuses `listeners` and `security` with 403
+`license_required`.
+
 ## Amazon MSK
 
 - Bootstrap servers: the IAM endpoint (port 9098), protocol `SASL_SSL`, mechanism `AWS_MSK_IAM`,
