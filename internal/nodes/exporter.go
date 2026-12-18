@@ -154,10 +154,14 @@ type ExporterTarget struct {
 	Version string `json:"version"`
 }
 
+// ExporterAddress is where Prometheus scrapes the exporter of node n of cluster c on a port.
+func ExporterAddress(c *store.Cluster, n *store.Node, port int) string {
+	return net.JoinHostPort(hostOf(c.Provider == store.ProviderDocker, n), strconv.Itoa(port))
+}
+
 // ExporterTargets lists the nodes of a cluster with exporter e whose agents report the exporter
 // installed, by node name.
 func ExporterTargets(c *store.Cluster, list []*store.Node, e *store.JMXExporter) []ExporterTarget {
-	docker := c.Provider == store.ProviderDocker
 	var out []ExporterTarget
 	for _, n := range list {
 		if n.ClusterID == nil || *n.ClusterID != c.ID || n.KafkaNodeID == nil || n.Role == "" || adopted(n) {
@@ -171,7 +175,7 @@ func ExporterTargets(c *store.Cluster, list []*store.Node, e *store.JMXExporter)
 		if version == "" {
 			continue
 		}
-		out = append(out, ExporterTarget{Address: net.JoinHostPort(hostOf(docker, n), strconv.Itoa(e.Port)), Node: n.Name,
+		out = append(out, ExporterTarget{Address: ExporterAddress(c, n, e.Port), Node: n.Name,
 			NodeID: n.ID, Role: n.Role, KafkaNodeID: *n.KafkaNodeID, Version: version})
 	}
 	slices.SortFunc(out, func(a, b ExporterTarget) int { return strings.Compare(a.Node, b.Node) })
