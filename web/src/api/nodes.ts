@@ -4,18 +4,22 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { queryString } from '../lib/format';
 import { api } from './client';
-import type { AgentNode, JoinTokenResponse } from './types';
+import type { AgentNode, HostPaths, JoinTokenResponse } from './types';
 
 export interface NodesResponse {
   nodes: AgentNode[];
 }
 
-/** Without nodeName the node is named after the host name it reports; nodeId enrolls a node again. */
+/**
+ * Without nodeName the node is named after the host name it reports; nodeId enrolls a node again.
+ * paths needs the Enterprise feature configuration.
+ */
 export interface JoinTokenRequest {
   nodeName?: string;
   clusterId?: string;
   ttlMinutes?: number;
   nodeId?: string;
+  paths?: HostPaths;
 }
 
 /** PATCH /nodes/{id}; an empty advertisedHost resets it to the reported host name. */

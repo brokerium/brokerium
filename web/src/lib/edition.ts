@@ -3,11 +3,12 @@
 // Exports of the edition module @ee: src/ee in Enterprise builds (VITE_EDITION=enterprise),
 // src/ee-community otherwise. Both modules export dashboardEdition, enterpriseRoutes,
 // navExtensions, clusterTabs, overviewColumns, topicActions, topicTabs, groupActions,
-// brokersTabActions, planViews, useConfigCatalog and useNewClusterSettings with these types.
+// brokersTabActions, planViews, useConfigCatalog, useNewClusterSettings and useHostPathSettings
+// with these types.
 
 import type { ComponentType, ReactNode } from 'react';
 
-import type { Edition, GroupDetail, OperationParams, OperationPlan } from '../api/types';
+import type { Edition, GroupDetail, HostPaths, OperationParams, OperationPlan } from '../api/types';
 
 /** The edition the dashboard was built for. */
 export interface DashboardEdition {
@@ -129,3 +130,16 @@ export interface NewClusterSettings {
 
 /** Hook of the forms that create Docker and agent clusters; every render of a form calls it. */
 export type UseNewClusterSettings = (cluster: NewClusterShape) => NewClusterSettings;
+
+/** What Enterprise features add to the dialog that creates the join token of a new host. */
+export interface HostPathSettings {
+  /** Shown after the fields of the dialog; null without such features. */
+  section: ReactNode;
+  /** The Kafka directories of the install command; undefined keeps the defaults of the install script. */
+  paths?: HostPaths;
+  /** Shows why the server refused the directories. */
+  requestFailed: (error: unknown) => void;
+}
+
+/** Hook of the dialog that adds a host; every render of the dialog calls it. */
+export type UseHostPathSettings = () => HostPathSettings;

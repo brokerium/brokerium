@@ -28,6 +28,7 @@ import { SearchPanel } from './topic/SearchPanel';
 
 export { useConfigCatalog } from './configuration/useConfigCatalog';
 export { useNewClusterSettings } from './configuration/useNewClusterSettings';
+export { useHostPathSettings } from './nodes/useHostPathSettings';
 
 export const ENTERPRISE_MARKER = 'brokerium-enterprise-dashboard-7c41e9';
 

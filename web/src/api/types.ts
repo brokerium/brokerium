@@ -615,6 +615,17 @@ export interface NodePaths {
   artifactsDir: string;
 }
 
+/**
+ * Kafka directories that the install command of a host sets (BROKERIUM_AGENT_KAFKA_DATA_DIRS,
+ * _METADATA_DIR, _LOG_DIR and _DIR); those left out keep an earlier install or the defaults.
+ */
+export interface HostPaths {
+  dataDirs?: string[];
+  metadataDir?: string;
+  logDir?: string;
+  kafkaDir?: string;
+}
+
 export interface DirectoryUsage {
   path: string;
   usedBytes: number;

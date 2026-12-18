@@ -3,7 +3,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AgentNode, HostFacts } from '../api/types';
-import { directoryRows, hostFactRows, loggingLabel, removalBlocker, uninstallCommand, unitLabel } from './nodes';
+import {
+  directoryRows,
+  hostFactRows,
+  loggingLabel,
+  removalBlocker,
+  reportedDirs,
+  uninstallCommand,
+  unitLabel,
+} from './nodes';
 
 function node(role: AgentNode['role'], kafkaNodeId: number | null): AgentNode {
   return {
@@ -114,6 +122,26 @@ describe('directoryRows', () => {
   it('shows the data directory of agents before 0.5.0', () => {
     expect(directoryRows({ kafkaDataDir: '/var/lib/kafka/data' })).toEqual([{ label: 'Data', value: '/var/lib/kafka/data' }]);
     expect(directoryRows({})).toEqual([]);
+  });
+});
+
+describe('reportedDirs', () => {
+  const paths = { metadataDir: '', logDir: '/logs', kafkaDir: '/opt/kafka', managedDir: '/m', artifactsDir: '/a' };
+
+  it('lists the data directories and a metadata directory apart from them', () => {
+    expect(reportedDirs({ paths: { ...paths, dataDirs: ['/data/1', '/data/2'], metadataDir: '/meta' } })).toEqual([
+      'data directories: /data/1, /data/2',
+      'metadata directory: /meta',
+    ]);
+    expect(reportedDirs({ paths: { ...paths, dataDirs: ['/data/1', '/data/2'], metadataDir: '/data/2' } })).toEqual([
+      'data directories: /data/1, /data/2',
+    ]);
+    expect(reportedDirs({ paths: { ...paths, dataDirs: ['/data'] } })).toEqual(['data directory: /data']);
+  });
+
+  it('shows the data directory of agents before 0.5.0', () => {
+    expect(reportedDirs({ kafkaDataDir: '/var/lib/kafka/data' })).toEqual(['data directory: /var/lib/kafka/data']);
+    expect(reportedDirs({})).toEqual([]);
   });
 });
 
