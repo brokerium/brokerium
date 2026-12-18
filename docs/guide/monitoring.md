@@ -147,11 +147,11 @@ scrape never waits for Kafka.
 | `brokerium_topic_estimated_bytes_in_per_second`, `_messages_in_per_second` | `cluster`, `topic` | Estimated writes to the topic. |
 | `brokerium_consumer_group_lag` | `cluster`, `group`, `topic` | Lag of a consumer or share group on a topic, the sum over its partitions. |
 | `brokerium_consumer_group_members` | `cluster`, `group` | Members of the group. |
+| `brokerium_cluster_problems` | `cluster`, `code`, `severity` | [Problems](problems.md#metrics) of the cluster that are not muted, while the license also covers `problems`. |
 
 Health, brokers and partitions are reported for reachable clusters only; follow
 `brokerium_cluster_reachable` for the others. There are no partition labels, and the server
-collects at most 500 groups per cluster. Other Enterprise features add their metrics to the same
-endpoint, such as the problems of a cluster by code and severity.
+collects at most 500 groups per cluster.
 
 A scrape configuration:
 

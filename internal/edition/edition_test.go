@@ -35,6 +35,9 @@ func TestCatalog(t *testing.T) {
 			t.Errorf("Lookup(%q) = %+v, %v", id, f, ok)
 		}
 	}
+	if f, ok := Lookup(Problems); !ok || f.Title != "Problems" {
+		t.Errorf("Lookup(%q) = %+v, %v", Problems, f, ok)
+	}
 	if _, ok := Lookup("nope"); ok {
 		t.Error("Lookup found an unknown feature")
 	}

@@ -102,7 +102,7 @@ the lab scenarios with the Kafka CLI, code skeleton, CI and the first container 
   ([ADR 0016](adr/0016-editions-and-license-keys.md)).
 - Node.js 26 LTS for the dashboard build.
 
-## Phase 13: v0.4.0 (next)
+## Phase 13: v0.4.0 (done, 2026-12-18)
 
 From 0.4.0 new features are part of Brokerium Enterprise; items marked (Community) are fixes and
 corrections of existing features.
@@ -113,7 +113,7 @@ corrections of existing features.
 - Problems with explanations and fixes, including a change-replication-factor operation.
 - Monitoring with metrics from Prometheus and a Prometheus endpoint of the server.
 
-## Phase 14: v0.5.0
+## Phase 14: v0.5.0 (next)
 
 - Configuration of clusters with the defaults of each Kafka version, as typed settings with planned
   changes; the creation wizard with every setting and a chosen cluster id.

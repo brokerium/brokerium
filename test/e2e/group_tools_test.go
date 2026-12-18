@@ -59,15 +59,15 @@ func (d clusterDefaults) lookup(name string) (value, source string) {
 	return "", ""
 }
 
-// TestEnterpriseConfiguration covers the consumer group tools and the cluster-wide broker
+// TestEnterpriseGroupTools covers the consumer group tools and the cluster-wide broker
 // configuration of Brokerium Enterprise on the lab cluster beta: the server refuses them without
 // a license; with a key that covers configuration it resets two topics by a shift after a dry
 // run, deletes committed offsets, which Kafka refuses while a member consumes the topic, and sets
 // and removes a cluster-wide default. Run it against a server built with
 // -tags enterprise,licensetest:
 //
-//	go test -tags e2e,enterprise -run TestEnterpriseConfiguration ./test/e2e
-func TestEnterpriseConfiguration(t *testing.T) {
+//	go test -tags e2e,enterprise -run TestEnterpriseGroupTools ./test/e2e
+func TestEnterpriseGroupTools(t *testing.T) {
 	c := newClient(t)
 	withoutLicense(t, c)
 	beta := c.clusterID("beta")
