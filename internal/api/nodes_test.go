@@ -8,11 +8,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/brokerium/brokerium/internal/agentcfg"
+	"github.com/brokerium/brokerium/internal/edition"
 	"github.com/brokerium/brokerium/internal/store"
 )
 
@@ -46,10 +49,74 @@ func TestInstallCommand(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := tt.api.installCommand("brk1.t"); got != tt.want {
+			if got := tt.api.installCommand("brk1.t", agentcfg.HostPaths{}); got != tt.want {
 				t.Errorf("installCommand =\n%s\nwant\n%s", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestInstallCommandWithPaths(t *testing.T) {
+	t.Parallel()
+	a := NodesAPI{PublicURL: "https://b", AgentEndpoint: "a:8443"}
+	got := a.installCommand("brk1.t", agentcfg.HostPaths{DataDirs: []string{"/data/1", "/data/2"}, LogDir: "/var/log/kafka"})
+	want := "curl -fsSL https://b/api/v1/agent/install.sh | sudo BROKERIUM_AGENT_SERVER=a:8443 BROKERIUM_AGENT_TOKEN=brk1.t " +
+		"BROKERIUM_AGENT_KAFKA_DATA_DIRS=/data/1,/data/2 BROKERIUM_AGENT_KAFKA_LOG_DIR=/var/log/kafka sh"
+	if got != want {
+		t.Errorf("installCommand =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestJoinTokenPaths checks the directories of a join token before any token is created: they
+// need the Enterprise feature configuration and pass the checks of the install script.
+func TestJoinTokenPaths(t *testing.T) {
+	tests := []struct {
+		name    string
+		allowed bool
+		body    string
+		status  int
+		want    string
+	}{
+		{"without the feature", false, `{"paths": {"dataDirs": ["/data/1", "/data/2"]}}`, http.StatusForbidden, "license_required"},
+		{"a relative directory", true, `{"paths": {"dataDirs": ["data"]}}`, http.StatusBadRequest, "invalid_paths"},
+		{"overlapping directories", true, `{"paths": {"dataDirs": ["/data"], "logDir": "/data/logs"}}`, http.StatusBadRequest,
+			"the log directory /data/logs overlaps the Kafka data in /data"},
+		{"releases in the agent state", true, `{"paths": {"kafkaDir": "/var/lib/brokerium-agent/kafka"}}`, http.StatusBadRequest,
+			"must be outside /var/lib/brokerium-agent"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useEdition(t, edition.Enterprise, fakeLicense{allowed: map[string]bool{edition.Configuration: tt.allowed}})
+			rec := serve(t, (&NodesAPI{}).handleJoinToken, http.MethodPost, "/api/v1/join-tokens", tt.body)
+			if rec.Code != tt.status || !strings.Contains(rec.Body.String(), tt.want) {
+				t.Errorf("handler answered %d %s, want %d with %q", rec.Code, rec.Body, tt.status, tt.want)
+			}
+		})
+	}
+}
+
+func TestInstalledPaths(t *testing.T) {
+	t.Parallel()
+	node := &store.Node{Status: json.RawMessage(`{"paths": {"dataDirs": ["/data/1"], "metadataDir": "/meta", ` +
+		`"logDir": "/var/log/kafka", "kafkaDir": "/opt/kafka", "managedDir": "/var/lib/brokerium-agent/managed"}}`)}
+	tests := []struct {
+		name  string
+		node  *store.Node
+		paths agentcfg.HostPaths
+		want  agentcfg.HostPaths
+	}{
+		{"a new host", nil, agentcfg.HostPaths{LogDir: "/logs"}, agentcfg.HostPaths{LogDir: "/logs"}},
+		{"a node keeps what it reports", node, agentcfg.HostPaths{DataDirs: []string{"/data/1", "/data/2"}},
+			agentcfg.HostPaths{DataDirs: []string{"/data/1", "/data/2"}, MetadataDir: "/meta", LogDir: "/var/log/kafka", KafkaDir: "/opt/kafka"}},
+		{"a node gets other directories", node, agentcfg.HostPaths{MetadataDir: "/m", LogDir: "/l", KafkaDir: "/k"},
+			agentcfg.HostPaths{DataDirs: []string{"/data/1"}, MetadataDir: "/m", LogDir: "/l", KafkaDir: "/k"}},
+		{"a node without paths", &store.Node{Status: json.RawMessage(`{}`)}, agentcfg.HostPaths{KafkaDir: "/k"},
+			agentcfg.HostPaths{KafkaDir: "/k"}},
+	}
+	for _, tt := range tests {
+		if got := installedPaths(tt.node, tt.paths); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: installedPaths = %+v, want %+v", tt.name, got, tt.want)
+		}
 	}
 }
 
