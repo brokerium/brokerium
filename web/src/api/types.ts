@@ -620,7 +620,14 @@ export interface KafkaLogging {
 }
 
 /** What agents from 0.5.0 announce when they connect. */
-export type AgentCapability = 'sealed-files' | 'artifacts' | 'autostart' | 'host-facts' | 'paths' | 'logging';
+export type AgentCapability =
+  | 'sealed-files'
+  | 'artifacts'
+  | 'autostart'
+  | 'host-facts'
+  | 'paths'
+  | 'logging'
+  | 'sealed-config';
 
 /** Host facts of an agent from 0.5.0; numbers it cannot read are -1. */
 export interface HostFacts {

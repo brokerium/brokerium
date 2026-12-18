@@ -20,7 +20,7 @@ func TestBoundedLogsUnderTheUnitOfTheInstaller(t *testing.T) {
 	cmds.reply = autostart(true)
 	k.state.Installed["3.9.2"] = filepath.Join(k.cfg.KafkaDir, "3.9.2")
 	if err := k.WriteConfig(&agentv1.WriteConfig{Properties: map[string]string{"node.id": "1"}, HeapOpts: "-Xmx1g -Xms1g",
-		Logging: bounded, LogDir: k.logDir()}); err != nil {
+		Logging: bounded, LogDir: k.logDir()}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st := k.Status(); st.GetLogging().GetMaxAgeDays() != 7 || st.GetLogging().GetMaxFiles() != 100 {
@@ -55,7 +55,7 @@ func TestBoundedLogsUnderTheUnitOfTheInstaller(t *testing.T) {
 	}
 
 	// Without limits Kafka goes back to the configuration of its release.
-	if err := k.WriteConfig(&agentv1.WriteConfig{Properties: map[string]string{"node.id": "1"}}); err != nil {
+	if err := k.WriteConfig(&agentv1.WriteConfig{Properties: map[string]string{"node.id": "1"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := k.Start(""); err != nil {
@@ -79,7 +79,7 @@ func TestWriteConfigChecksLoggingAndLogDir(t *testing.T) {
 		{"another log directory", &agentv1.WriteConfig{LogDir: "/var/log/kafka"}, "BROKERIUM_AGENT_KAFKA_LOG_DIR=/var/log/kafka"},
 	}
 	for _, tt := range tests {
-		if err := k.WriteConfig(tt.c); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if err := k.WriteConfig(tt.c, nil); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
 		}
 	}
@@ -103,7 +103,7 @@ func TestChildProcessEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	k.state.Installed["4.4.0"], k.state.ActiveVersion = home, "4.4.0"
-	if err := k.WriteConfig(&agentv1.WriteConfig{Properties: map[string]string{"node.id": "1"}, HeapOpts: "-Xmx1g", Logging: bounded}); err != nil {
+	if err := k.WriteConfig(&agentv1.WriteConfig{Properties: map[string]string{"node.id": "1"}, HeapOpts: "-Xmx1g", Logging: bounded}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := k.Start(""); err != nil {

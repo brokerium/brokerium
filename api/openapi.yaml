@@ -3384,7 +3384,7 @@ components:
         agentVersion: { type: string, description: The version the agent announced when it last connected. }
         capabilities:
           type: array
-          items: { type: string, enum: [sealed-files, artifacts, autostart, host-facts, paths, logging] }
+          items: { type: string, enum: [sealed-files, artifacts, autostart, host-facts, paths, logging, sealed-config] }
           description: >-
             What the agent supports beyond the commands of agents before 0.5.0, announced when it
             connects; empty for older agents. Features that need a capability the agent lacks are

@@ -129,8 +129,8 @@ message Hello {
   string agent_version = 1;
   NodeStatus status = 2;
   // What the agent supports beyond the commands of agents before 0.5.0 (ADR 0027): sealed-files,
-  // artifacts, autostart, host-facts, paths and logging. Agents before 0.5.0 send none, and the
-  // server refuses features that need a capability the agent lacks.
+  // artifacts, autostart, host-facts, paths, logging and sealed-config. Agents before 0.5.0 send
+  // none, and the server refuses features that need a capability the agent lacks.
   repeated string capabilities = 3;
   // X25519 public key (32 bytes) of the agent for sealed payloads. The agent creates the key pair
   // once and keeps it across restarts and enrollments; agents before 0.5.0 send none.
@@ -199,6 +199,16 @@ message WriteConfig {
   // LOG_DIR of Kafka, the log directory the agent reports; empty for that directory. Capability
   // paths.
   string log_dir = 5;
+  // Properties that hold secrets, such as the JAAS settings of SASL listeners: the HPKE ciphertext
+  // (agentseal) of a SecretProperties message for the seal key of the agent and its node. The agent
+  // adds them to the properties and writes server.properties with mode 0640 and the group kafka; a
+  // key must not be in both. Capability sealed-config.
+  bytes sealed_properties = 6;
+}
+
+// SecretProperties are the entries of server.properties that WriteConfig seals.
+message SecretProperties {
+  map<string, string> properties = 1;
 }
 
 // KafkaLogging limits the rolled files of every Kafka log (server.log, controller.log,
@@ -263,6 +273,23 @@ message FormatStorage {
   string cluster_id = 1;
   FormatMode mode = 2;
   string initial_controllers = 3;
+  // SCRAM credentials that the metadata of a new cluster starts with (--add-scram, KIP-900): the
+  // HPKE ciphertext (agentseal) of a ScramCredentials message for the seal key of the agent and its
+  // node. The agent passes them to kafka-storage.sh in an argument file, so that they do not show
+  // in the process list, and leaves them out of the output. Capability sealed-config.
+  bytes sealed_scram_credentials = 4;
+}
+
+// ScramCredentials are the SCRAM users that FormatStorage adds.
+message ScramCredentials {
+  repeated ScramCredential credentials = 1;
+}
+
+message ScramCredential {
+  // SCRAM-SHA-256 or SCRAM-SHA-512.
+  string mechanism = 1;
+  string name = 2;
+  string password = 3;
 }
 
 // StartKafka starts the Kafka process with the given installed version (or the active one).
@@ -395,6 +422,9 @@ message HostFacts {
   // Size and number of the files in the Kafka log directory (LOG_DIR).
   int64 log_dir_bytes = 15;
   int64 log_dir_files = 16;
+  // Unicast addresses of the network interfaces that are up, without loopback and link-local
+  // addresses: the addresses Kafka listeners can bind to besides 0.0.0.0.
+  repeated string addresses = 17;
 }
 
 message InstalledArtifact {

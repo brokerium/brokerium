@@ -818,8 +818,8 @@ type Hello struct {
 	AgentVersion string                 `protobuf:"bytes,1,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
 	Status       *NodeStatus            `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	// What the agent supports beyond the commands of agents before 0.5.0 (ADR 0027): sealed-files,
-	// artifacts, autostart, host-facts, paths and logging. Agents before 0.5.0 send none, and the
-	// server refuses features that need a capability the agent lacks.
+	// artifacts, autostart, host-facts, paths, logging and sealed-config. Agents before 0.5.0 send
+	// none, and the server refuses features that need a capability the agent lacks.
 	Capabilities []string `protobuf:"bytes,3,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	// X25519 public key (32 bytes) of the agent for sealed payloads. The agent creates the key pair
 	// once and keeps it across restarts and enrollments; agents before 0.5.0 send none.
@@ -1342,9 +1342,14 @@ type WriteConfig struct {
 	Logging *KafkaLogging `protobuf:"bytes,4,opt,name=logging,proto3" json:"logging,omitempty"`
 	// LOG_DIR of Kafka, the log directory the agent reports; empty for that directory. Capability
 	// paths.
-	LogDir        string `protobuf:"bytes,5,opt,name=log_dir,json=logDir,proto3" json:"log_dir,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LogDir string `protobuf:"bytes,5,opt,name=log_dir,json=logDir,proto3" json:"log_dir,omitempty"`
+	// Properties that hold secrets, such as the JAAS settings of SASL listeners: the HPKE ciphertext
+	// (agentseal) of a SecretProperties message for the seal key of the agent and its node. The agent
+	// adds them to the properties and writes server.properties with mode 0640 and the group kafka; a
+	// key must not be in both. Capability sealed-config.
+	SealedProperties []byte `protobuf:"bytes,6,opt,name=sealed_properties,json=sealedProperties,proto3" json:"sealed_properties,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *WriteConfig) Reset() {
@@ -1412,6 +1417,58 @@ func (x *WriteConfig) GetLogDir() string {
 	return ""
 }
 
+func (x *WriteConfig) GetSealedProperties() []byte {
+	if x != nil {
+		return x.SealedProperties
+	}
+	return nil
+}
+
+// SecretProperties are the entries of server.properties that WriteConfig seals.
+type SecretProperties struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Properties    map[string]string      `protobuf:"bytes,1,rep,name=properties,proto3" json:"properties,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SecretProperties) Reset() {
+	*x = SecretProperties{}
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SecretProperties) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SecretProperties) ProtoMessage() {}
+
+func (x *SecretProperties) ProtoReflect() protoreflect.Message {
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SecretProperties.ProtoReflect.Descriptor instead.
+func (*SecretProperties) Descriptor() ([]byte, []int) {
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SecretProperties) GetProperties() map[string]string {
+	if x != nil {
+		return x.Properties
+	}
+	return nil
+}
+
 // KafkaLogging limits the rolled files of every Kafka log (server.log, controller.log,
 // state-change.log, kafka-request.log, log-cleaner.log, kafka-authorizer.log).
 type KafkaLogging struct {
@@ -1426,7 +1483,7 @@ type KafkaLogging struct {
 
 func (x *KafkaLogging) Reset() {
 	*x = KafkaLogging{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1438,7 +1495,7 @@ func (x *KafkaLogging) String() string {
 func (*KafkaLogging) ProtoMessage() {}
 
 func (x *KafkaLogging) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1451,7 +1508,7 @@ func (x *KafkaLogging) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KafkaLogging.ProtoReflect.Descriptor instead.
 func (*KafkaLogging) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *KafkaLogging) GetMaxAgeDays() int32 {
@@ -1481,7 +1538,7 @@ type WriteFiles struct {
 
 func (x *WriteFiles) Reset() {
 	*x = WriteFiles{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1493,7 +1550,7 @@ func (x *WriteFiles) String() string {
 func (*WriteFiles) ProtoMessage() {}
 
 func (x *WriteFiles) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1506,7 +1563,7 @@ func (x *WriteFiles) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFiles.ProtoReflect.Descriptor instead.
 func (*WriteFiles) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{17}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *WriteFiles) GetFiles() []*ManagedFile {
@@ -1539,7 +1596,7 @@ type ManagedFile struct {
 
 func (x *ManagedFile) Reset() {
 	*x = ManagedFile{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1551,7 +1608,7 @@ func (x *ManagedFile) String() string {
 func (*ManagedFile) ProtoMessage() {}
 
 func (x *ManagedFile) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1564,7 +1621,7 @@ func (x *ManagedFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManagedFile.ProtoReflect.Descriptor instead.
 func (*ManagedFile) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{18}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ManagedFile) GetName() string {
@@ -1633,7 +1690,7 @@ type InstallArtifact struct {
 
 func (x *InstallArtifact) Reset() {
 	*x = InstallArtifact{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1645,7 +1702,7 @@ func (x *InstallArtifact) String() string {
 func (*InstallArtifact) ProtoMessage() {}
 
 func (x *InstallArtifact) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1658,7 +1715,7 @@ func (x *InstallArtifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallArtifact.ProtoReflect.Descriptor instead.
 func (*InstallArtifact) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{19}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *InstallArtifact) GetKind() string {
@@ -1701,7 +1758,7 @@ type RemoveArtifacts struct {
 
 func (x *RemoveArtifacts) Reset() {
 	*x = RemoveArtifacts{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[20]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1713,7 +1770,7 @@ func (x *RemoveArtifacts) String() string {
 func (*RemoveArtifacts) ProtoMessage() {}
 
 func (x *RemoveArtifacts) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[20]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1726,7 +1783,7 @@ func (x *RemoveArtifacts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveArtifacts.ProtoReflect.Descriptor instead.
 func (*RemoveArtifacts) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{20}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RemoveArtifacts) GetKind() string {
@@ -1749,13 +1806,18 @@ type FormatStorage struct {
 	ClusterId          string                 `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
 	Mode               FormatMode             `protobuf:"varint,2,opt,name=mode,proto3,enum=brokerium.agent.v1.FormatMode" json:"mode,omitempty"`
 	InitialControllers string                 `protobuf:"bytes,3,opt,name=initial_controllers,json=initialControllers,proto3" json:"initial_controllers,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// SCRAM credentials that the metadata of a new cluster starts with (--add-scram, KIP-900): the
+	// HPKE ciphertext (agentseal) of a ScramCredentials message for the seal key of the agent and its
+	// node. The agent passes them to kafka-storage.sh in an argument file, so that they do not show
+	// in the process list, and leaves them out of the output. Capability sealed-config.
+	SealedScramCredentials []byte `protobuf:"bytes,4,opt,name=sealed_scram_credentials,json=sealedScramCredentials,proto3" json:"sealed_scram_credentials,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *FormatStorage) Reset() {
 	*x = FormatStorage{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[21]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1767,7 +1829,7 @@ func (x *FormatStorage) String() string {
 func (*FormatStorage) ProtoMessage() {}
 
 func (x *FormatStorage) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[21]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1780,7 +1842,7 @@ func (x *FormatStorage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FormatStorage.ProtoReflect.Descriptor instead.
 func (*FormatStorage) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{21}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *FormatStorage) GetClusterId() string {
@@ -1804,6 +1866,119 @@ func (x *FormatStorage) GetInitialControllers() string {
 	return ""
 }
 
+func (x *FormatStorage) GetSealedScramCredentials() []byte {
+	if x != nil {
+		return x.SealedScramCredentials
+	}
+	return nil
+}
+
+// ScramCredentials are the SCRAM users that FormatStorage adds.
+type ScramCredentials struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Credentials   []*ScramCredential     `protobuf:"bytes,1,rep,name=credentials,proto3" json:"credentials,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScramCredentials) Reset() {
+	*x = ScramCredentials{}
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScramCredentials) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScramCredentials) ProtoMessage() {}
+
+func (x *ScramCredentials) ProtoReflect() protoreflect.Message {
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScramCredentials.ProtoReflect.Descriptor instead.
+func (*ScramCredentials) Descriptor() ([]byte, []int) {
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ScramCredentials) GetCredentials() []*ScramCredential {
+	if x != nil {
+		return x.Credentials
+	}
+	return nil
+}
+
+type ScramCredential struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// SCRAM-SHA-256 or SCRAM-SHA-512.
+	Mechanism     string `protobuf:"bytes,1,opt,name=mechanism,proto3" json:"mechanism,omitempty"`
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Password      string `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScramCredential) Reset() {
+	*x = ScramCredential{}
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScramCredential) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScramCredential) ProtoMessage() {}
+
+func (x *ScramCredential) ProtoReflect() protoreflect.Message {
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScramCredential.ProtoReflect.Descriptor instead.
+func (*ScramCredential) Descriptor() ([]byte, []int) {
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ScramCredential) GetMechanism() string {
+	if x != nil {
+		return x.Mechanism
+	}
+	return ""
+}
+
+func (x *ScramCredential) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ScramCredential) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
 // StartKafka starts the Kafka process with the given installed version (or the active one).
 // Agents with the capability autostart then enable the Kafka unit, so Kafka starts with the host.
 type StartKafka struct {
@@ -1815,7 +1990,7 @@ type StartKafka struct {
 
 func (x *StartKafka) Reset() {
 	*x = StartKafka{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[22]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1827,7 +2002,7 @@ func (x *StartKafka) String() string {
 func (*StartKafka) ProtoMessage() {}
 
 func (x *StartKafka) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[22]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1840,7 +2015,7 @@ func (x *StartKafka) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartKafka.ProtoReflect.Descriptor instead.
 func (*StartKafka) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{22}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *StartKafka) GetVersion() string {
@@ -1862,7 +2037,7 @@ type StopKafka struct {
 
 func (x *StopKafka) Reset() {
 	*x = StopKafka{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[23]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1874,7 +2049,7 @@ func (x *StopKafka) String() string {
 func (*StopKafka) ProtoMessage() {}
 
 func (x *StopKafka) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[23]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1887,7 +2062,7 @@ func (x *StopKafka) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopKafka.ProtoReflect.Descriptor instead.
 func (*StopKafka) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{23}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *StopKafka) GetTimeoutSeconds() int32 {
@@ -1905,7 +2080,7 @@ type GetStatus struct {
 
 func (x *GetStatus) Reset() {
 	*x = GetStatus{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[24]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1917,7 +2092,7 @@ func (x *GetStatus) String() string {
 func (*GetStatus) ProtoMessage() {}
 
 func (x *GetStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[24]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1930,7 +2105,7 @@ func (x *GetStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatus.ProtoReflect.Descriptor instead.
 func (*GetStatus) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{24}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{27}
 }
 
 // WipeData deletes the contents of the Kafka data directories and of the metadata directory.
@@ -1944,7 +2119,7 @@ type WipeData struct {
 
 func (x *WipeData) Reset() {
 	*x = WipeData{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[25]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1956,7 +2131,7 @@ func (x *WipeData) String() string {
 func (*WipeData) ProtoMessage() {}
 
 func (x *WipeData) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[25]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1969,7 +2144,7 @@ func (x *WipeData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WipeData.ProtoReflect.Descriptor instead.
 func (*WipeData) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{25}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *WipeData) GetConfirm() string {
@@ -1992,7 +2167,7 @@ type CommandResult struct {
 
 func (x *CommandResult) Reset() {
 	*x = CommandResult{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[26]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2004,7 +2179,7 @@ func (x *CommandResult) String() string {
 func (*CommandResult) ProtoMessage() {}
 
 func (x *CommandResult) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[26]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2017,7 +2192,7 @@ func (x *CommandResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResult.ProtoReflect.Descriptor instead.
 func (*CommandResult) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{26}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CommandResult) GetCommandId() string {
@@ -2067,7 +2242,7 @@ type MetaProperties struct {
 
 func (x *MetaProperties) Reset() {
 	*x = MetaProperties{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[27]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2079,7 +2254,7 @@ func (x *MetaProperties) String() string {
 func (*MetaProperties) ProtoMessage() {}
 
 func (x *MetaProperties) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[27]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2092,7 +2267,7 @@ func (x *MetaProperties) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetaProperties.ProtoReflect.Descriptor instead.
 func (*MetaProperties) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{27}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *MetaProperties) GetClusterId() string {
@@ -2167,7 +2342,7 @@ type NodeStatus struct {
 
 func (x *NodeStatus) Reset() {
 	*x = NodeStatus{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[28]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2179,7 +2354,7 @@ func (x *NodeStatus) String() string {
 func (*NodeStatus) ProtoMessage() {}
 
 func (x *NodeStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[28]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2192,7 +2367,7 @@ func (x *NodeStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeStatus.ProtoReflect.Descriptor instead.
 func (*NodeStatus) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{28}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *NodeStatus) GetRunning() bool {
@@ -2357,7 +2532,7 @@ type NodePaths struct {
 
 func (x *NodePaths) Reset() {
 	*x = NodePaths{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[29]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2369,7 +2544,7 @@ func (x *NodePaths) String() string {
 func (*NodePaths) ProtoMessage() {}
 
 func (x *NodePaths) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[29]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2382,7 +2557,7 @@ func (x *NodePaths) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodePaths.ProtoReflect.Descriptor instead.
 func (*NodePaths) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{29}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *NodePaths) GetDataDirs() []string {
@@ -2441,7 +2616,7 @@ type DirectoryUsage struct {
 
 func (x *DirectoryUsage) Reset() {
 	*x = DirectoryUsage{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[30]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2453,7 +2628,7 @@ func (x *DirectoryUsage) String() string {
 func (*DirectoryUsage) ProtoMessage() {}
 
 func (x *DirectoryUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[30]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2466,7 +2641,7 @@ func (x *DirectoryUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectoryUsage.ProtoReflect.Descriptor instead.
 func (*DirectoryUsage) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{30}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DirectoryUsage) GetPath() string {
@@ -2525,15 +2700,18 @@ type HostFacts struct {
 	// active release.
 	KafkaJars []string `protobuf:"bytes,14,rep,name=kafka_jars,json=kafkaJars,proto3" json:"kafka_jars,omitempty"`
 	// Size and number of the files in the Kafka log directory (LOG_DIR).
-	LogDirBytes   int64 `protobuf:"varint,15,opt,name=log_dir_bytes,json=logDirBytes,proto3" json:"log_dir_bytes,omitempty"`
-	LogDirFiles   int64 `protobuf:"varint,16,opt,name=log_dir_files,json=logDirFiles,proto3" json:"log_dir_files,omitempty"`
+	LogDirBytes int64 `protobuf:"varint,15,opt,name=log_dir_bytes,json=logDirBytes,proto3" json:"log_dir_bytes,omitempty"`
+	LogDirFiles int64 `protobuf:"varint,16,opt,name=log_dir_files,json=logDirFiles,proto3" json:"log_dir_files,omitempty"`
+	// Unicast addresses of the network interfaces that are up, without loopback and link-local
+	// addresses: the addresses Kafka listeners can bind to besides 0.0.0.0.
+	Addresses     []string `protobuf:"bytes,17,rep,name=addresses,proto3" json:"addresses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HostFacts) Reset() {
 	*x = HostFacts{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[31]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2545,7 +2723,7 @@ func (x *HostFacts) String() string {
 func (*HostFacts) ProtoMessage() {}
 
 func (x *HostFacts) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[31]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2558,7 +2736,7 @@ func (x *HostFacts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostFacts.ProtoReflect.Descriptor instead.
 func (*HostFacts) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{31}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *HostFacts) GetCollectedMs() int64 {
@@ -2673,6 +2851,13 @@ func (x *HostFacts) GetLogDirFiles() int64 {
 	return 0
 }
 
+func (x *HostFacts) GetAddresses() []string {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
 type InstalledArtifact struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Kind    string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -2686,7 +2871,7 @@ type InstalledArtifact struct {
 
 func (x *InstalledArtifact) Reset() {
 	*x = InstalledArtifact{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[32]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2698,7 +2883,7 @@ func (x *InstalledArtifact) String() string {
 func (*InstalledArtifact) ProtoMessage() {}
 
 func (x *InstalledArtifact) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[32]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2711,7 +2896,7 @@ func (x *InstalledArtifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstalledArtifact.ProtoReflect.Descriptor instead.
 func (*InstalledArtifact) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{32}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *InstalledArtifact) GetKind() string {
@@ -2761,7 +2946,7 @@ type KafkaProcess struct {
 
 func (x *KafkaProcess) Reset() {
 	*x = KafkaProcess{}
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[33]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2773,7 +2958,7 @@ func (x *KafkaProcess) String() string {
 func (*KafkaProcess) ProtoMessage() {}
 
 func (x *KafkaProcess) ProtoReflect() protoreflect.Message {
-	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[33]
+	mi := &file_brokerium_agent_v1_agent_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2786,7 +2971,7 @@ func (x *KafkaProcess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KafkaProcess.ProtoReflect.Descriptor instead.
 func (*KafkaProcess) Descriptor() ([]byte, []int) {
-	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{33}
+	return file_brokerium_agent_v1_agent_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *KafkaProcess) GetPid() int64 {
@@ -2914,7 +3099,7 @@ const file_brokerium_agent_v1_agent_proto_rawDesc = "" +
 	"\fInstallKafka\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x1d\n" +
 	"\n" +
-	"mirror_url\x18\x02 \x01(\tR\tmirrorUrl\"\xae\x02\n" +
+	"mirror_url\x18\x02 \x01(\tR\tmirrorUrl\"\xdb\x02\n" +
 	"\vWriteConfig\x12O\n" +
 	"\n" +
 	"properties\x18\x01 \x03(\v2/.brokerium.agent.v1.WriteConfig.PropertiesEntryR\n" +
@@ -2923,7 +3108,15 @@ const file_brokerium_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"kafka_opts\x18\x03 \x01(\tR\tkafkaOpts\x12:\n" +
 	"\alogging\x18\x04 \x01(\v2 .brokerium.agent.v1.KafkaLoggingR\alogging\x12\x17\n" +
-	"\alog_dir\x18\x05 \x01(\tR\x06logDir\x1a=\n" +
+	"\alog_dir\x18\x05 \x01(\tR\x06logDir\x12+\n" +
+	"\x11sealed_properties\x18\x06 \x01(\fR\x10sealedProperties\x1a=\n" +
+	"\x0fPropertiesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa7\x01\n" +
+	"\x10SecretProperties\x12T\n" +
+	"\n" +
+	"properties\x18\x01 \x03(\v24.brokerium.agent.v1.SecretProperties.PropertiesEntryR\n" +
+	"properties\x1a=\n" +
 	"\x0fPropertiesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"M\n" +
@@ -2947,12 +3140,19 @@ const file_brokerium_agent_v1_agent_proto_rawDesc = "" +
 	"\x06sha256\x18\x04 \x01(\tR\x06sha256\"J\n" +
 	"\x0fRemoveArtifacts\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12#\n" +
-	"\rkeep_versions\x18\x02 \x03(\tR\fkeepVersions\"\x93\x01\n" +
+	"\rkeep_versions\x18\x02 \x03(\tR\fkeepVersions\"\xcd\x01\n" +
 	"\rFormatStorage\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\x01 \x01(\tR\tclusterId\x122\n" +
 	"\x04mode\x18\x02 \x01(\x0e2\x1e.brokerium.agent.v1.FormatModeR\x04mode\x12/\n" +
-	"\x13initial_controllers\x18\x03 \x01(\tR\x12initialControllers\"&\n" +
+	"\x13initial_controllers\x18\x03 \x01(\tR\x12initialControllers\x128\n" +
+	"\x18sealed_scram_credentials\x18\x04 \x01(\fR\x16sealedScramCredentials\"Y\n" +
+	"\x10ScramCredentials\x12E\n" +
+	"\vcredentials\x18\x01 \x03(\v2#.brokerium.agent.v1.ScramCredentialR\vcredentials\"_\n" +
+	"\x0fScramCredential\x12\x1c\n" +
+	"\tmechanism\x18\x01 \x01(\tR\tmechanism\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"&\n" +
 	"\n" +
 	"StartKafka\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\"4\n" +
@@ -3014,7 +3214,7 @@ const file_brokerium_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"free_bytes\x18\x03 \x01(\x03R\tfreeBytes\x12\x1f\n" +
 	"\vtotal_bytes\x18\x04 \x01(\x03R\n" +
-	"totalBytes\"\xef\x04\n" +
+	"totalBytes\"\x8d\x05\n" +
 	"\tHostFacts\x12!\n" +
 	"\fcollected_ms\x18\x01 \x01(\x03R\vcollectedMs\x12\x0e\n" +
 	"\x02os\x18\x02 \x01(\tR\x02os\x12\x16\n" +
@@ -3034,7 +3234,8 @@ const file_brokerium_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"kafka_jars\x18\x0e \x03(\tR\tkafkaJars\x12\"\n" +
 	"\rlog_dir_bytes\x18\x0f \x01(\x03R\vlogDirBytes\x12\"\n" +
-	"\rlog_dir_files\x18\x10 \x01(\x03R\vlogDirFiles\"m\n" +
+	"\rlog_dir_files\x18\x10 \x01(\x03R\vlogDirFiles\x12\x1c\n" +
+	"\taddresses\x18\x11 \x03(\tR\taddresses\"m\n" +
 	"\x11InstalledArtifact\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
@@ -3070,7 +3271,7 @@ func file_brokerium_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_brokerium_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_brokerium_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
+var file_brokerium_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_brokerium_agent_v1_agent_proto_goTypes = []any{
 	(FormatMode)(0),                  // 0: brokerium.agent.v1.FormatMode
 	(*RenewCertificateRequest)(nil),  // 1: brokerium.agent.v1.RenewCertificateRequest
@@ -3089,73 +3290,79 @@ var file_brokerium_agent_v1_agent_proto_goTypes = []any{
 	(*Command)(nil),                  // 14: brokerium.agent.v1.Command
 	(*InstallKafka)(nil),             // 15: brokerium.agent.v1.InstallKafka
 	(*WriteConfig)(nil),              // 16: brokerium.agent.v1.WriteConfig
-	(*KafkaLogging)(nil),             // 17: brokerium.agent.v1.KafkaLogging
-	(*WriteFiles)(nil),               // 18: brokerium.agent.v1.WriteFiles
-	(*ManagedFile)(nil),              // 19: brokerium.agent.v1.ManagedFile
-	(*InstallArtifact)(nil),          // 20: brokerium.agent.v1.InstallArtifact
-	(*RemoveArtifacts)(nil),          // 21: brokerium.agent.v1.RemoveArtifacts
-	(*FormatStorage)(nil),            // 22: brokerium.agent.v1.FormatStorage
-	(*StartKafka)(nil),               // 23: brokerium.agent.v1.StartKafka
-	(*StopKafka)(nil),                // 24: brokerium.agent.v1.StopKafka
-	(*GetStatus)(nil),                // 25: brokerium.agent.v1.GetStatus
-	(*WipeData)(nil),                 // 26: brokerium.agent.v1.WipeData
-	(*CommandResult)(nil),            // 27: brokerium.agent.v1.CommandResult
-	(*MetaProperties)(nil),           // 28: brokerium.agent.v1.MetaProperties
-	(*NodeStatus)(nil),               // 29: brokerium.agent.v1.NodeStatus
-	(*NodePaths)(nil),                // 30: brokerium.agent.v1.NodePaths
-	(*DirectoryUsage)(nil),           // 31: brokerium.agent.v1.DirectoryUsage
-	(*HostFacts)(nil),                // 32: brokerium.agent.v1.HostFacts
-	(*InstalledArtifact)(nil),        // 33: brokerium.agent.v1.InstalledArtifact
-	(*KafkaProcess)(nil),             // 34: brokerium.agent.v1.KafkaProcess
-	nil,                              // 35: brokerium.agent.v1.WriteConfig.PropertiesEntry
+	(*SecretProperties)(nil),         // 17: brokerium.agent.v1.SecretProperties
+	(*KafkaLogging)(nil),             // 18: brokerium.agent.v1.KafkaLogging
+	(*WriteFiles)(nil),               // 19: brokerium.agent.v1.WriteFiles
+	(*ManagedFile)(nil),              // 20: brokerium.agent.v1.ManagedFile
+	(*InstallArtifact)(nil),          // 21: brokerium.agent.v1.InstallArtifact
+	(*RemoveArtifacts)(nil),          // 22: brokerium.agent.v1.RemoveArtifacts
+	(*FormatStorage)(nil),            // 23: brokerium.agent.v1.FormatStorage
+	(*ScramCredentials)(nil),         // 24: brokerium.agent.v1.ScramCredentials
+	(*ScramCredential)(nil),          // 25: brokerium.agent.v1.ScramCredential
+	(*StartKafka)(nil),               // 26: brokerium.agent.v1.StartKafka
+	(*StopKafka)(nil),                // 27: brokerium.agent.v1.StopKafka
+	(*GetStatus)(nil),                // 28: brokerium.agent.v1.GetStatus
+	(*WipeData)(nil),                 // 29: brokerium.agent.v1.WipeData
+	(*CommandResult)(nil),            // 30: brokerium.agent.v1.CommandResult
+	(*MetaProperties)(nil),           // 31: brokerium.agent.v1.MetaProperties
+	(*NodeStatus)(nil),               // 32: brokerium.agent.v1.NodeStatus
+	(*NodePaths)(nil),                // 33: brokerium.agent.v1.NodePaths
+	(*DirectoryUsage)(nil),           // 34: brokerium.agent.v1.DirectoryUsage
+	(*HostFacts)(nil),                // 35: brokerium.agent.v1.HostFacts
+	(*InstalledArtifact)(nil),        // 36: brokerium.agent.v1.InstalledArtifact
+	(*KafkaProcess)(nil),             // 37: brokerium.agent.v1.KafkaProcess
+	nil,                              // 38: brokerium.agent.v1.WriteConfig.PropertiesEntry
+	nil,                              // 39: brokerium.agent.v1.SecretProperties.PropertiesEntry
 }
 var file_brokerium_agent_v1_agent_proto_depIdxs = []int32{
 	4,  // 0: brokerium.agent.v1.EnrollRequest.proof:type_name -> brokerium.agent.v1.EnrollProof
 	6,  // 1: brokerium.agent.v1.EnrollResponse.node_secret:type_name -> brokerium.agent.v1.EncryptedSecret
 	11, // 2: brokerium.agent.v1.AgentMessage.hello:type_name -> brokerium.agent.v1.Hello
-	27, // 3: brokerium.agent.v1.AgentMessage.result:type_name -> brokerium.agent.v1.CommandResult
-	29, // 4: brokerium.agent.v1.AgentMessage.status:type_name -> brokerium.agent.v1.NodeStatus
+	30, // 3: brokerium.agent.v1.AgentMessage.result:type_name -> brokerium.agent.v1.CommandResult
+	32, // 4: brokerium.agent.v1.AgentMessage.status:type_name -> brokerium.agent.v1.NodeStatus
 	8,  // 5: brokerium.agent.v1.AgentMessage.session_hello:type_name -> brokerium.agent.v1.SessionHello
 	10, // 6: brokerium.agent.v1.AgentMessage.signed:type_name -> brokerium.agent.v1.SignedMessage
-	29, // 7: brokerium.agent.v1.Hello.status:type_name -> brokerium.agent.v1.NodeStatus
+	32, // 7: brokerium.agent.v1.Hello.status:type_name -> brokerium.agent.v1.NodeStatus
 	14, // 8: brokerium.agent.v1.ServerMessage.command:type_name -> brokerium.agent.v1.Command
 	9,  // 9: brokerium.agent.v1.ServerMessage.session_accept:type_name -> brokerium.agent.v1.SessionAccept
 	10, // 10: brokerium.agent.v1.ServerMessage.signed:type_name -> brokerium.agent.v1.SignedMessage
 	13, // 11: brokerium.agent.v1.ServerMessage.node_deleted:type_name -> brokerium.agent.v1.NodeDeleted
 	15, // 12: brokerium.agent.v1.Command.install:type_name -> brokerium.agent.v1.InstallKafka
 	16, // 13: brokerium.agent.v1.Command.write_config:type_name -> brokerium.agent.v1.WriteConfig
-	22, // 14: brokerium.agent.v1.Command.format:type_name -> brokerium.agent.v1.FormatStorage
-	23, // 15: brokerium.agent.v1.Command.start:type_name -> brokerium.agent.v1.StartKafka
-	24, // 16: brokerium.agent.v1.Command.stop:type_name -> brokerium.agent.v1.StopKafka
-	25, // 17: brokerium.agent.v1.Command.status:type_name -> brokerium.agent.v1.GetStatus
-	26, // 18: brokerium.agent.v1.Command.wipe:type_name -> brokerium.agent.v1.WipeData
-	18, // 19: brokerium.agent.v1.Command.write_files:type_name -> brokerium.agent.v1.WriteFiles
-	20, // 20: brokerium.agent.v1.Command.install_artifact:type_name -> brokerium.agent.v1.InstallArtifact
-	21, // 21: brokerium.agent.v1.Command.remove_artifacts:type_name -> brokerium.agent.v1.RemoveArtifacts
-	35, // 22: brokerium.agent.v1.WriteConfig.properties:type_name -> brokerium.agent.v1.WriteConfig.PropertiesEntry
-	17, // 23: brokerium.agent.v1.WriteConfig.logging:type_name -> brokerium.agent.v1.KafkaLogging
-	19, // 24: brokerium.agent.v1.WriteFiles.files:type_name -> brokerium.agent.v1.ManagedFile
-	0,  // 25: brokerium.agent.v1.FormatStorage.mode:type_name -> brokerium.agent.v1.FormatMode
-	29, // 26: brokerium.agent.v1.CommandResult.status:type_name -> brokerium.agent.v1.NodeStatus
-	28, // 27: brokerium.agent.v1.NodeStatus.meta:type_name -> brokerium.agent.v1.MetaProperties
-	34, // 28: brokerium.agent.v1.NodeStatus.kafka_process:type_name -> brokerium.agent.v1.KafkaProcess
-	34, // 29: brokerium.agent.v1.NodeStatus.foreign_kafka:type_name -> brokerium.agent.v1.KafkaProcess
-	30, // 30: brokerium.agent.v1.NodeStatus.paths:type_name -> brokerium.agent.v1.NodePaths
-	31, // 31: brokerium.agent.v1.NodeStatus.directories:type_name -> brokerium.agent.v1.DirectoryUsage
-	32, // 32: brokerium.agent.v1.NodeStatus.host_facts:type_name -> brokerium.agent.v1.HostFacts
-	33, // 33: brokerium.agent.v1.NodeStatus.artifacts:type_name -> brokerium.agent.v1.InstalledArtifact
-	17, // 34: brokerium.agent.v1.NodeStatus.logging:type_name -> brokerium.agent.v1.KafkaLogging
-	3,  // 35: brokerium.agent.v1.AgentService.Enroll:input_type -> brokerium.agent.v1.EnrollRequest
-	7,  // 36: brokerium.agent.v1.AgentService.Connect:input_type -> brokerium.agent.v1.AgentMessage
-	1,  // 37: brokerium.agent.v1.AgentService.RenewCertificate:input_type -> brokerium.agent.v1.RenewCertificateRequest
-	5,  // 38: brokerium.agent.v1.AgentService.Enroll:output_type -> brokerium.agent.v1.EnrollResponse
-	12, // 39: brokerium.agent.v1.AgentService.Connect:output_type -> brokerium.agent.v1.ServerMessage
-	2,  // 40: brokerium.agent.v1.AgentService.RenewCertificate:output_type -> brokerium.agent.v1.RenewCertificateResponse
-	38, // [38:41] is the sub-list for method output_type
-	35, // [35:38] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	23, // 14: brokerium.agent.v1.Command.format:type_name -> brokerium.agent.v1.FormatStorage
+	26, // 15: brokerium.agent.v1.Command.start:type_name -> brokerium.agent.v1.StartKafka
+	27, // 16: brokerium.agent.v1.Command.stop:type_name -> brokerium.agent.v1.StopKafka
+	28, // 17: brokerium.agent.v1.Command.status:type_name -> brokerium.agent.v1.GetStatus
+	29, // 18: brokerium.agent.v1.Command.wipe:type_name -> brokerium.agent.v1.WipeData
+	19, // 19: brokerium.agent.v1.Command.write_files:type_name -> brokerium.agent.v1.WriteFiles
+	21, // 20: brokerium.agent.v1.Command.install_artifact:type_name -> brokerium.agent.v1.InstallArtifact
+	22, // 21: brokerium.agent.v1.Command.remove_artifacts:type_name -> brokerium.agent.v1.RemoveArtifacts
+	38, // 22: brokerium.agent.v1.WriteConfig.properties:type_name -> brokerium.agent.v1.WriteConfig.PropertiesEntry
+	18, // 23: brokerium.agent.v1.WriteConfig.logging:type_name -> brokerium.agent.v1.KafkaLogging
+	39, // 24: brokerium.agent.v1.SecretProperties.properties:type_name -> brokerium.agent.v1.SecretProperties.PropertiesEntry
+	20, // 25: brokerium.agent.v1.WriteFiles.files:type_name -> brokerium.agent.v1.ManagedFile
+	0,  // 26: brokerium.agent.v1.FormatStorage.mode:type_name -> brokerium.agent.v1.FormatMode
+	25, // 27: brokerium.agent.v1.ScramCredentials.credentials:type_name -> brokerium.agent.v1.ScramCredential
+	32, // 28: brokerium.agent.v1.CommandResult.status:type_name -> brokerium.agent.v1.NodeStatus
+	31, // 29: brokerium.agent.v1.NodeStatus.meta:type_name -> brokerium.agent.v1.MetaProperties
+	37, // 30: brokerium.agent.v1.NodeStatus.kafka_process:type_name -> brokerium.agent.v1.KafkaProcess
+	37, // 31: brokerium.agent.v1.NodeStatus.foreign_kafka:type_name -> brokerium.agent.v1.KafkaProcess
+	33, // 32: brokerium.agent.v1.NodeStatus.paths:type_name -> brokerium.agent.v1.NodePaths
+	34, // 33: brokerium.agent.v1.NodeStatus.directories:type_name -> brokerium.agent.v1.DirectoryUsage
+	35, // 34: brokerium.agent.v1.NodeStatus.host_facts:type_name -> brokerium.agent.v1.HostFacts
+	36, // 35: brokerium.agent.v1.NodeStatus.artifacts:type_name -> brokerium.agent.v1.InstalledArtifact
+	18, // 36: brokerium.agent.v1.NodeStatus.logging:type_name -> brokerium.agent.v1.KafkaLogging
+	3,  // 37: brokerium.agent.v1.AgentService.Enroll:input_type -> brokerium.agent.v1.EnrollRequest
+	7,  // 38: brokerium.agent.v1.AgentService.Connect:input_type -> brokerium.agent.v1.AgentMessage
+	1,  // 39: brokerium.agent.v1.AgentService.RenewCertificate:input_type -> brokerium.agent.v1.RenewCertificateRequest
+	5,  // 40: brokerium.agent.v1.AgentService.Enroll:output_type -> brokerium.agent.v1.EnrollResponse
+	12, // 41: brokerium.agent.v1.AgentService.Connect:output_type -> brokerium.agent.v1.ServerMessage
+	2,  // 42: brokerium.agent.v1.AgentService.RenewCertificate:output_type -> brokerium.agent.v1.RenewCertificateResponse
+	40, // [40:43] is the sub-list for method output_type
+	37, // [37:40] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_brokerium_agent_v1_agent_proto_init() }
@@ -3188,7 +3395,7 @@ func file_brokerium_agent_v1_agent_proto_init() {
 		(*Command_InstallArtifact)(nil),
 		(*Command_RemoveArtifacts)(nil),
 	}
-	file_brokerium_agent_v1_agent_proto_msgTypes[18].OneofWrappers = []any{
+	file_brokerium_agent_v1_agent_proto_msgTypes[19].OneofWrappers = []any{
 		(*ManagedFile_Plain)(nil),
 		(*ManagedFile_Sealed)(nil),
 	}
@@ -3198,7 +3405,7 @@ func file_brokerium_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_brokerium_agent_v1_agent_proto_rawDesc), len(file_brokerium_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   35,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

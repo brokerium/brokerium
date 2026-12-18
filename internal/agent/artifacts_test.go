@@ -150,7 +150,7 @@ func TestKafkaOptsAndRemoveArtifacts(t *testing.T) {
 	config := filepath.Join(k.managedDir(), "jmx-exporter.yaml")
 	opts := agentcfg.JavaAgent(k.artifactPath("jmx-exporter", "1.6.0"), "0.0.0.0", 9141, config)
 	write := func(opts string) error {
-		return k.WriteConfig(&agentv1.WriteConfig{Properties: map[string]string{"node.id": "1"}, KafkaOpts: opts})
+		return k.WriteConfig(&agentv1.WriteConfig{Properties: map[string]string{"node.id": "1"}, KafkaOpts: opts}, nil)
 	}
 	if err := write(opts); err == nil || !strings.Contains(err.Error(), "javaagent configuration") {
 		t.Fatalf("KAFKA_OPTS without its configuration file: %v", err)

@@ -203,7 +203,7 @@ func TestFormatWithoutRoot(t *testing.T) {
 		}
 		return []byte("Formatting metadata directory"), os.WriteFile(snapshot, nil, 0o600)
 	}
-	out, err := k.Format(context.Background(), "-T24WIV1qAW8jTuuHea1pw", agentv1.FormatMode_FORMAT_MODE_STANDALONE, "")
+	out, err := k.Format(context.Background(), "-T24WIV1qAW8jTuuHea1pw", agentv1.FormatMode_FORMAT_MODE_STANDALONE, "", nil)
 	if err != nil || out != "Formatting metadata directory" {
 		t.Fatalf("Format = %q, %v", out, err)
 	}
@@ -302,7 +302,7 @@ func TestStartAndFormatAsRoot(t *testing.T) {
 			t.Errorf("an agent running as root must not create %s: %v", path, err)
 		}
 	}
-	if _, err := k.Format(context.Background(), "id", agentv1.FormatMode_FORMAT_MODE_JOIN, ""); err != nil {
+	if _, err := k.Format(context.Background(), "id", agentv1.FormatMode_FORMAT_MODE_JOIN, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	want = []string{filepath.Join(home, "bin", "kafka-storage.sh") + " format --cluster-id=id --config " + k.configPath() +

@@ -11,6 +11,7 @@ export const CAPABILITY_LABELS: Record<AgentCapability, string> = {
   'host-facts': 'Reports host facts',
   paths: 'Reports several data directories and the metadata and log directories',
   logging: 'Bounds the Kafka log files',
+  'sealed-config': 'Writes passwords into the Kafka configuration and creates SCRAM users when it formats the storage',
 };
 
 /** A labeled value in the details of a node. */

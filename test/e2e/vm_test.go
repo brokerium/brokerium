@@ -218,7 +218,7 @@ func TestAgentVMs(t *testing.T) {
 		return len(n.Capabilities) > 0 && n.Status.Paths != nil
 	})
 	for _, host := range vmHosts {
-		if n := reported[host]; !slices.Equal(n.Capabilities, []string{"sealed-files", "artifacts", "autostart", "host-facts", "paths", "logging"}) ||
+		if n := reported[host]; !slices.Equal(n.Capabilities, []string{"sealed-files", "artifacts", "autostart", "host-facts", "paths", "logging", "sealed-config"}) ||
 			n.SealPublicKey == nil {
 			t.Errorf("%s announces the capabilities %v and the seal key %v", host, n.Capabilities, n.SealPublicKey)
 		}
