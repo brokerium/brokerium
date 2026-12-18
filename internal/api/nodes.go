@@ -314,20 +314,27 @@ func (a *NodesAPI) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 // installCommand is the command that installs the agent on a host with the Kafka directories of
 // paths. sudo drops the proxy variables of the caller, so they are passed to curl and to the
-// script explicitly. Directories are made of characters that need no quoting.
+// script explicitly. Directories are made of characters that need no quoting. Without a token
+// the install script keeps the one of the earlier install.
 func (a *NodesAPI) installCommand(token string, paths agentcfg.HostPaths) string {
 	proxy := a.proxyVariables()
-	server := "BROKERIUM_AGENT_SERVER=" + a.AgentEndpoint
+	vars := []string{"BROKERIUM_AGENT_SERVER=" + a.AgentEndpoint}
 	if a.Transport == store.TransportInsecure {
-		server = fmt.Sprintf("BROKERIUM_AGENT_TRANSPORT=insecure BROKERIUM_AGENT_TLS=%s BROKERIUM_AGENT_SERVER=%s",
-			a.InsecureTLS, a.InsecureEndpoint)
+		vars = []string{"BROKERIUM_AGENT_TRANSPORT=insecure", "BROKERIUM_AGENT_TLS=" + a.InsecureTLS,
+			"BROKERIUM_AGENT_SERVER=" + a.InsecureEndpoint}
 	}
-	dirs := ""
-	for _, v := range paths.Variables() {
-		dirs += " " + v
+	if token != "" {
+		vars = append(vars, "BROKERIUM_AGENT_TOKEN="+token)
 	}
-	return fmt.Sprintf("%scurl -fsSL %s/api/v1/agent/install.sh | sudo %s%s BROKERIUM_AGENT_TOKEN=%s%s sh",
-		proxy, strings.TrimRight(a.PublicURL, "/"), proxy, server, token, dirs)
+	vars = append(vars, paths.Variables()...)
+	return fmt.Sprintf("%scurl -fsSL %s/api/v1/agent/install.sh | sudo %s%s sh",
+		proxy, strings.TrimRight(a.PublicURL, "/"), proxy, strings.Join(vars, " "))
+}
+
+// ReinstallCommand is the command that gives a host with an enrolled agent the Kafka directories
+// of paths; it needs no join token.
+func (a *NodesAPI) ReinstallCommand(paths agentcfg.HostPaths) string {
+	return a.installCommand("", paths)
 }
 
 // uninstallCommand is the command that removes the agent from a host; its options follow "--".

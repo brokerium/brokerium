@@ -49,6 +49,9 @@ type Node struct {
 	// reported them.
 	HostFacts   json.RawMessage   `json:"hostFacts"`
 	Labels      map[string]string `json:"labels"`
+	// LogDirs are the data directories in log.dirs when move-log-dirs chose them among those the
+	// agent reports; empty for all of them.
+	LogDirs     []string          `json:"logDirs"`
 	ProviderRef string            `json:"providerRef"`
 	LastSeenAt  *time.Time        `json:"lastSeenAt"`
 	CreatedAt   time.Time         `json:"createdAt"`
@@ -56,14 +59,14 @@ type Node struct {
 
 const nodeColumns = `id, name, cluster_id, role, kafka_node_id, hostname, advertised_host, rack, kafka_stop_pending,
 	agent_version, capabilities, seal_public_key, transport, cert_fingerprint, prev_cert_fingerprint, cert_not_after, status,
-	host_facts, labels, provider_ref, last_seen_at, created_at`
+	host_facts, labels, log_dirs, provider_ref, last_seen_at, created_at`
 
 func scanNode(row scanner) (*Node, error) {
 	var n Node
 	var labels, facts []byte
 	if err := row.Scan(&n.ID, &n.Name, &n.ClusterID, &n.Role, &n.KafkaNodeID, &n.Hostname, &n.AdvertisedHost, &n.Rack,
 		&n.KafkaStopPending, &n.AgentVersion, &n.Capabilities, &n.SealPublicKey, &n.Transport, &n.CertFingerprint,
-		&n.PrevCertFingerprint, &n.CertNotAfter, &n.Status, &facts, &labels, &n.ProviderRef, &n.LastSeenAt, &n.CreatedAt); err != nil {
+		&n.PrevCertFingerprint, &n.CertNotAfter, &n.Status, &facts, &labels, &n.LogDirs, &n.ProviderRef, &n.LastSeenAt, &n.CreatedAt); err != nil {
 		return nil, notFound(err)
 	}
 	if len(facts) > 0 {
@@ -71,6 +74,9 @@ func scanNode(row scanner) (*Node, error) {
 	}
 	if n.Capabilities == nil {
 		n.Capabilities = []string{}
+	}
+	if n.LogDirs == nil {
+		n.LogDirs = []string{}
 	}
 	_ = json.Unmarshal(labels, &n.Labels)
 	return &n, nil
@@ -228,9 +234,25 @@ func (s *Store) ClaimNode(ctx context.Context, id, clusterID, role string, kafka
 // of the cluster; a node with another assignment stays as it is. With stopPending, Kafka still
 // has to be stopped on the node when its agent connects.
 func (s *Store) ReleaseNode(ctx context.Context, id, clusterID string, kafkaNodeID int32, stopPending bool) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE nodes SET cluster_id=NULL, role='', kafka_node_id=NULL, kafka_stop_pending=$4
+	_, err := s.Pool.Exec(ctx, `UPDATE nodes SET cluster_id=NULL, role='', kafka_node_id=NULL, kafka_stop_pending=$4, log_dirs='{}'
 		WHERE id=$1 AND cluster_id=$2 AND kafka_node_id=$3`, id, clusterID, kafkaNodeID, stopPending)
 	return err
+}
+
+// SetNodeLogDirs sets the data directories in log.dirs of a node; none renders every data
+// directory its agent reports.
+func (s *Store) SetNodeLogDirs(ctx context.Context, id string, dirs []string) error {
+	if dirs == nil {
+		dirs = []string{}
+	}
+	tag, err := s.Pool.Exec(ctx, `UPDATE nodes SET log_dirs=$2 WHERE id=$1`, id, dirs)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // KafkaStopped clears the pending stop of Kafka on a node.

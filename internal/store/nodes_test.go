@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,13 +98,22 @@ func TestNodeAssignment(t *testing.T) {
 	if n := get(a.ID); n.Role != "broker" || n.ClusterID == nil || *n.ClusterID != c1.ID || n.KafkaStopPending {
 		t.Errorf("a release with another node id changed the node: %+v", n)
 	}
+	if err := s.SetNodeLogDirs(ctx, a.ID, []string{"/data/2", "/data/3"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := get(a.ID); !slices.Equal(n.LogDirs, []string{"/data/2", "/data/3"}) {
+		t.Errorf("log dirs %q, want /data/2 and /data/3", n.LogDirs)
+	}
+	if err := s.SetNodeLogDirs(ctx, NewID(), nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("log dirs of an unknown node: %v, want ErrNotFound", err)
+	}
 	// A host released while its agent is away stops Kafka when it connects, unless it runs a
-	// Kafka node again before.
+	// Kafka node again before. It drops the log dirs of its cluster.
 	if err := s.ReleaseNode(ctx, a.ID, c1.ID, 101, true); err != nil {
 		t.Fatal(err)
 	}
-	if n := get(a.ID); n.Role != "" || n.ClusterID != nil || n.KafkaNodeID != nil || !n.KafkaStopPending {
-		t.Errorf("released node %+v, want no assignment and a pending stop of Kafka", n)
+	if n := get(a.ID); n.Role != "" || n.ClusterID != nil || n.KafkaNodeID != nil || !n.KafkaStopPending || len(n.LogDirs) != 0 {
+		t.Errorf("released node %+v, want no assignment, no log dirs and a pending stop of Kafka", n)
 	}
 	if err := s.ClaimNode(ctx, a.ID, c1.ID, "broker", 101); err != nil {
 		t.Fatal(err)

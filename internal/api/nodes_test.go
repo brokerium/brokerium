@@ -65,6 +65,11 @@ func TestInstallCommandWithPaths(t *testing.T) {
 	if got != want {
 		t.Errorf("installCommand =\n%s\nwant\n%s", got, want)
 	}
+	got = a.ReinstallCommand(agentcfg.HostPaths{DataDirs: []string{"/data/1", "/data/2"}})
+	want = "curl -fsSL https://b/api/v1/agent/install.sh | sudo BROKERIUM_AGENT_SERVER=a:8443 BROKERIUM_AGENT_KAFKA_DATA_DIRS=/data/1,/data/2 sh"
+	if got != want {
+		t.Errorf("ReinstallCommand =\n%s\nwant\n%s", got, want)
+	}
 }
 
 // TestJoinTokenPaths checks the directories of a join token before any token is created: they

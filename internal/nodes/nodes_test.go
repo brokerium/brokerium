@@ -71,6 +71,52 @@ func TestRenderAgentNodes(t *testing.T) {
 	}
 }
 
+func TestRenderChosenDirectories(t *testing.T) {
+	t.Parallel()
+	s := settingsOf(&store.Cluster{})
+	agent := `{"paths":{"dataDirs":["/data/1","/data/2"],"metadataDir":"/meta","logDir":"/var/log/kafka"}}`
+	docker := `{"paths":{"dataDirs":["/var/lib/kafka/data","/var/lib/kafka/data-2"],"logDir":"/logs"}}`
+	tests := []struct {
+		name              string
+		docker            bool
+		status            string
+		chosen            []string
+		logDirs, metadata string
+		logs              string
+		wantErr           string
+	}{
+		{"agent with a retired directory", false, agent, []string{"/data/2"}, "/data/2", "/meta", "/var/log/kafka", ""},
+		{"agent with a directory it no longer reports", false, agent, []string{"/data/2", "/data/3"}, "", "", "",
+			"lists /data/3, which its agent no longer reports"},
+		{"agent before 0.5.0", false, `{"kafkaDataDir":"/data/1"}`, []string{"/data/1"}, "", "", "", "no longer reports"},
+		{"Docker node with its second volume", true, docker, []string{"/var/lib/kafka/data", "/var/lib/kafka/data-2"},
+			"/var/lib/kafka/data,/var/lib/kafka/data-2", "", "", ""},
+		{"Docker node with the second volume only", true, docker, []string{"/var/lib/kafka/data-2"}, "/var/lib/kafka/data-2", "", "", ""},
+		{"Docker node without a second volume", true, `{"paths":{"dataDirs":["/var/lib/kafka/data"]}}`,
+			[]string{"/var/lib/kafka/data-2"}, "", "", "", "no longer reports"},
+	}
+	for _, tt := range tests {
+		n := host("n", "kafka-1", status(tt.status))
+		n.LogDirs = tt.chosen
+		dirs, err := dirsOf(tt.docker, n)
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("%s: dirsOf = %+v, %v; want an error with %q", tt.name, dirs, err, tt.wantErr)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		p := renderProperties(s, tt.docker, RoleBroker, "kafka-1.example.com", dirs, 1, "", "dynamic", "kafka-1.example.com:9093")
+		if p["log.dirs"] != tt.logDirs || p["metadata.log.dir"] != tt.metadata || dirs.logs != tt.logs {
+			t.Errorf("%s: log.dirs = %q, metadata.log.dir = %q, LOG_DIR %q; want %q, %q and %q", tt.name, p["log.dirs"],
+				p["metadata.log.dir"], dirs.logs, tt.logDirs, tt.metadata, tt.logs)
+		}
+	}
+}
+
 func TestRenderDirectories(t *testing.T) {
 	t.Parallel()
 	s := settingsOf(&store.Cluster{})

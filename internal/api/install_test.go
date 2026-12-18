@@ -198,6 +198,16 @@ func TestInstallScriptDirectories(t *testing.T) {
 			if again := h.read(t, l.EnvFile); again != env {
 				t.Errorf("installing again changed the environment file:\n%s\nwas\n%s", again, env)
 			}
+			// Without a token the script keeps the one of the earlier install, which is how the
+			// plan of move-log-dirs gives an enrolled host another data directory.
+			data3 := h.path("data/3")
+			if code, out := h.install(t, "BROKERIUM_AGENT_TOKEN=", "BROKERIUM_AGENT_KAFKA_DATA_DIRS="+data1+","+data2+","+data3); code != 0 {
+				t.Fatalf("installing again without a token exited with %d:\n%s", code, out)
+			}
+			if again := h.read(t, l.EnvFile); !strings.Contains(again, "BROKERIUM_AGENT_TOKEN=brk1.t\n") ||
+				!strings.Contains(again, "BROKERIUM_AGENT_KAFKA_DATA_DIRS="+data1+","+data2+","+data3+"\n") {
+				t.Errorf("environment file after installing again without a token:\n%s", again)
+			}
 			// An empty metadata directory drops it; one data directory goes back to the single form.
 			if code, out := h.install(t, "BROKERIUM_AGENT_KAFKA_METADATA_DIR=", "BROKERIUM_AGENT_KAFKA_DATA_DIR="+data1); code != 0 {
 				t.Fatalf("installing with one data directory exited with %d:\n%s", code, out)
@@ -208,6 +218,14 @@ func TestInstallScriptDirectories(t *testing.T) {
 				t.Errorf("environment file after the change:\n%s", env)
 			}
 		})
+	}
+}
+
+func TestInstallScriptNeedsATokenOnANewHost(t *testing.T) {
+	t.Parallel()
+	h := newInstallHost(t, installShells(t)[0])
+	if code, out := h.install(t, "BROKERIUM_AGENT_TOKEN="); code != 1 || !strings.Contains(out, "set BROKERIUM_AGENT_TOKEN") {
+		t.Errorf("a new host without a token: the script exited with %d:\n%s", code, out)
 	}
 }
 
