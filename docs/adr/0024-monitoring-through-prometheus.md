@@ -1,7 +1,7 @@
 # ADR 0024: Monitoring through Prometheus
 
 - Status: accepted
-- Date: 2026-11-20
+- Date: 2026-11-20, refined 2026-12-18 with the JMX exporter of Brokerium
 - Amends: [ADR 0010](0010-metrics.md)
 
 ## Context
@@ -26,7 +26,25 @@ metrics next to the cluster instead of storing a second copy.
   addresses and the exporter port (9141 unless set for the cluster), plus the controllers whose
   endpoints the quorum reports, because in KRaft the active controller and offline partitions are
   metrics of the controllers. An admin can replace it, for example with `job="kafka-eu"`; it lives
-  in the table `cluster_monitoring`, not in the cluster settings that operators edit.
+  in the table `cluster_monitoring`, not in the cluster settings that operators edit. On a cluster
+  with the exporter of Brokerium the default selector follows that exporter: the targets of the
+  service discovery below, on its port.
+- **Exporter of Brokerium.** `install-jmx-exporter` (feature `monitoring`) installs the JMX exporter
+  on every node Brokerium runs, controllers included, through the agent commands of
+  [ADR 0027](0027-agent-commands-for-0-5.md): `InstallArtifact` with the release and SHA-256 pinned
+  in the server (1.7.0), `WriteFiles` with the profile of the node, and `KAFKA_OPTS` in a rolling
+  restart behind health gates. The port is 9141 unless the plan sets another one, and the exporter
+  listens on every address of the host or on the address the node advertises. The profiles are
+  `kafka-kraft-3_0_0.yml` for KRaft nodes and `kafka-2_0_0.yml` for brokers on ZooKeeper, unchanged.
+  The exporter of a cluster lives in the table `jmx_exporters` and, like the configuration of
+  [ADR 0025](0025-kafka-configuration.md), is rendered whatever the license: every later restart
+  keeps it and nodes that join get it. `remove-jmx-exporter` restarts the nodes without it and then
+  deletes it. Clusters whose nodes Brokerium does not run, Strimzi and adopted nodes are not touched.
+- **Service discovery.** `GET /metrics/targets` (Enterprise) lists the exporters that Brokerium runs
+  in the format of the HTTP service discovery of Prometheus, one target group per node whose agent
+  reports the exporter, with the labels `brokerium_cluster_id`, `brokerium_cluster`,
+  `brokerium_node`, `brokerium_role` and `brokerium_kafka_node_id`. It takes the token of
+  `GET /metrics` and answers like it without one, with a wrong one or without the license.
 - **Profiles.** Panels use the metric names of the JMX exporter's example configurations
   `kafka-2_0_0.yml` and `kafka-kraft-3_0_0.yml` with `lowercaseOutputName: true`, for example
   `kafka_server_brokertopicmetrics_bytesin_total`,
@@ -52,6 +70,9 @@ metrics next to the cluster instead of storing a second copy.
 
 - Teams keep one metrics store and their alerts; Brokerium adds the cluster context.
 - Clusters without an exporter show only current values until an exporter runs on their brokers;
-  0.5.0 installs one on managed nodes.
+  Brokerium installs one on the nodes it runs, and Prometheus finds it through the service
+  discovery without a scrape configuration per cluster.
+- Upgrading the exporter is a change of the pinned release in the server followed by
+  `install-jmx-exporter` on the clusters; nodes keep the version they run until then.
 - Exporter configurations that rename metrics need a custom selector or fall back to the current
   values; the profiles are data and can grow.

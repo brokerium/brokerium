@@ -43,6 +43,7 @@ and whether it is read-only.
 | Threads and socket buffers | `num.network.threads`, `num.io.threads`, `num.replica.fetchers`, recovery and background threads, socket buffers |
 | Topic and group defaults | `auto.create.topics.enable`, `num.partitions`, `default.replication.factor`, `min.insync.replicas`, `group.initial.rebalance.delay.ms`, the settings of the offsets and transaction topics |
 | Heap | `-Xms` and `-Xmx` of brokers and combined nodes, and of controllers |
+| Kafka logs | the days and the number of rolled files that the nodes keep of every Kafka log, and what the agent of each node applies |
 | Paths | read-only: the data directory each node reports, `log.dirs` and `metadata.log.dir` |
 | Listeners | read-only: the listeners each broker reports |
 
@@ -65,6 +66,31 @@ for the cluster, dynamic for the broker, or the default. **Read the brokers agai
 **Save and review plan** opens the plan of `apply-configuration`; nothing changes until you confirm
 it.
 
+## Kafka logs
+
+The nodes Brokerium runs keep the rolled files of `server.log`, `controller.log`,
+`state-change.log`, `kafka-request.log`, `log-cleaner.log` and `kafka-authorizer.log` for 7 days
+and at most 100 files of each log ([bounded log files](install.md#bounded-kafka-log-files)). The
+section **Kafka logs** changes both limits for the cluster: **Days to keep rolled files** (1 to
+3650) and **Rolled files to keep of each log** (1 to 10000). An empty field keeps its default, and
+limits equal to the defaults are not stored. The table under the fields shows what the agent of
+every node applies now, or that a node keeps the logging configuration of its Kafka release
+(adopted nodes, agents before 0.5.0).
+
+The limits are stored with the configuration (`logging` with `maxAgeDays` and `maxFiles`) and
+written by the agents into the logging configuration they give Kafka. How a change applies depends
+on the Kafka line of each node:
+
+- **Kafka 4:** log4j2 reads its configuration only when Kafka starts, so the nodes restart one at a
+  time behind health gates, like for a static key;
+- **Kafka 3:** log4j never deletes rolled files; the agent deletes them every five minutes with the
+  limits it was sent last, so writing the configuration of the node applies them without a
+  restart.
+
+Like the rest of the configuration, the limits stay on the clusters when the license ends, and a
+cluster without the feature keeps 7 days and 100 files. Clusters whose nodes Brokerium does not run
+cannot set them.
+
 ## What the configuration takes
 
 - Broker keys of the catalog. Topic keys are refused: the configuration sets the broker keys that
@@ -82,6 +108,8 @@ it.
   replicas up to its replication factor, ratios from 0 to 1.
 - Static keys only for the whole cluster, per-broker keys only for single brokers.
 - Heaps with `-Xms` and `-Xmx` once each, `-Xms` not above `-Xmx` and `-Xmx` of at least 256m.
+- Limits of the Kafka logs of 1 to 3650 days and 1 to 10000 files, on clusters whose nodes all run
+  on Brokerium.
 
 The tab marks refused values in red. Kafka checks the dynamic changes too while the plan is made
 (IncrementalAlterConfigs with `validateOnly`) and refuses values it does not take, such as an
@@ -99,6 +127,8 @@ what differs:
   controllers and combined nodes first with the quorum leader last, then the brokers, one at a time
   and each behind a health gate, then a preferred leader election.
 - **The heap** restarts the nodes of the role whose heap changes.
+- **The limits of the Kafka logs** restart the nodes on Kafka 4 and rewrite the configuration of
+  the nodes on Kafka 3 ([Kafka logs](#kafka-logs)).
 - A static value that the brokers already run only rewrites `server.properties`, without a restart.
 - A value removed from the configuration returns to the default of Brokerium, else to the default
   of Kafka. On clusters without agents the dynamic value is removed and the brokers use their own
@@ -131,8 +161,8 @@ may also revert dynamic values it does not have.
 | Request | What it does |
 | --- | --- |
 | `GET /api/v1/clusters/{id}/configuration` | The configuration with every key of the catalog, the values of the brokers, the paths and the listeners. `fresh=1` reads the brokers again. Role viewer. |
-| `PUT /api/v1/clusters/{id}/configuration` | Replaces the configuration (`cluster`, `brokers` by node id, `brokerHeap`, `controllerHeap`) with the `revision` it was loaded with and plans it. Role operator. |
-| `PATCH /api/v1/clusters/{id}/configuration` | Like PUT for the stored configuration with these changes: a value sets a key, `null` removes it, `null` for a broker removes all its values, `null` for a heap returns to the default. |
+| `PUT /api/v1/clusters/{id}/configuration` | Replaces the configuration (`cluster`, `brokers` by node id, `brokerHeap`, `controllerHeap`, `logging`) with the `revision` it was loaded with and plans it. Role operator. |
+| `PATCH /api/v1/clusters/{id}/configuration` | Like PUT for the stored configuration with these changes: a value sets a key, `null` removes it, `null` for a broker removes all its values, `null` for a heap or for `logging` returns to the default. |
 | `GET /api/v1/clusters/{id}/configuration/catalog` | The broker and topic keys of the catalog of the release of the cluster. Role viewer. |
 
 PUT and PATCH answer 201 with the planned operation, which `POST /api/v1/operations/{op}/confirm`
