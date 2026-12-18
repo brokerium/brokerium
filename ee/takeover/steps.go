@@ -12,6 +12,7 @@ import (
 	"maps"
 
 	"github.com/brokerium/brokerium/internal/agentseal"
+	"github.com/brokerium/brokerium/internal/nodes"
 	"github.com/brokerium/brokerium/internal/ops"
 	"github.com/brokerium/brokerium/internal/store"
 )
@@ -101,6 +102,10 @@ func (s *Service) stepNode(ctx context.Context, x *ops.Exec, raw json.RawMessage
 	n, err := s.Store.GetNode(ctx, a.Node)
 	if err != nil {
 		return nil, fmt.Errorf("node %s: %w", a.Name, err)
+	}
+	if !nodes.Adopted(n) {
+		// The step switched the node before the server restarted.
+		return map[string]any{"node": n.Name, "skipped": "taken over already"}, nil
 	}
 	return s.takeOver(ctx, x, a, n)
 }
