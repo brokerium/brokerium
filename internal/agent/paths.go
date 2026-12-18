@@ -15,9 +15,12 @@ import (
 	agentv1 "github.com/brokerium/brokerium/proto/brokerium/agent/v1"
 )
 
-// dataDirs are the log directories of Kafka: those of an adopted configuration, else the agent
-// settings.
+// dataDirs are the log directories of Kafka: those of an adopted configuration, kept when the node
+// was taken over, else the agent settings.
 func (k *Kafka) dataDirs() []string {
+	if t := k.takenOver(); t != nil {
+		return t.DataDirs
+	}
 	if k.Adopted() {
 		if dirs := agentcfg.ParseDirs(readProperty(k.cfg.KafkaConfig, "log.dirs")); len(dirs) > 0 {
 			return dirs
@@ -40,6 +43,9 @@ func (k *Kafka) dataDir() string {
 // metadataDir is metadata.log.dir: of an adopted configuration, else the agent setting; empty
 // when the metadata log lives in the first log directory.
 func (k *Kafka) metadataDir() string {
+	if t := k.takenOver(); t != nil {
+		return t.MetadataDir
+	}
 	if k.Adopted() {
 		return readProperty(k.cfg.KafkaConfig, "metadata.log.dir")
 	}

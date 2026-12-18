@@ -30,7 +30,22 @@ var (
 	rackRe     = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
 	dataDirRe  = regexp.MustCompile(`^/[A-Za-z0-9._/@:+-]*$`)
 	userRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	// sudoers needs no escapes for these characters in the arguments of a command.
+	takeoverUnitRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,200}\.service$`)
 )
+
+// ValidateTakeoverUnit checks the operator's systemd unit of an adopted node, which the install
+// script lets the agent stop, start, disable and enable (ADR 0028): the name of a service of
+// letters, digits and _.@- that is not one of Brokerium.
+func ValidateTakeoverUnit(unit string) error {
+	if !takeoverUnitRe.MatchString(unit) {
+		return fmt.Errorf("%q: use the name of a systemd service of letters, digits and _.@-, such as kafka.service", unit)
+	}
+	if strings.HasPrefix(unit, "brokerium-") {
+		return fmt.Errorf("%s is a unit of Brokerium, not the operator's unit that runs Kafka", unit)
+	}
+	return nil
+}
 
 // Validate checks the properties and heap options of a WriteConfig command.
 func Validate(props map[string]string, heap string) error {

@@ -464,8 +464,14 @@ func (m *Manager) quorumFor(ctx context.Context, x *ops.Exec, a NodeArgs) (strin
 	if err != nil {
 		return "", "", err
 	}
-	docker := x.Cluster.Provider == store.ProviderDocker
-	s := settingsOf(x.Cluster)
+	return quorumOf(x.Cluster, mn)
+}
+
+// quorumOf is the quorum configuration of the nodes of cluster c: the static voters or the
+// bootstrap servers of its controllers.
+func quorumOf(c *store.Cluster, mn managed) (string, string, error) {
+	docker := c.Provider == store.ProviderDocker
+	s := settingsOf(c)
 	port := controllerPortOf(s, docker)
 	var hosts, voters []string
 	for _, c := range mn.controllers {
@@ -496,11 +502,20 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	return m.writeConfig(ctx, x, a, false)
+}
+
+// writeConfig writes the server.properties of node a. With takeover it writes the file that an
+// adopted node starts with once it is taken over (ADR 0028), and the operator's file stays.
+func (m *Manager) writeConfig(ctx context.Context, x *ops.Exec, a NodeArgs, takeover bool) (any, error) {
 	n, err := m.node(ctx, a)
 	if err != nil {
 		return nil, err
 	}
-	if adopted(n) {
+	switch {
+	case takeover && !adopted(n):
+		return nil, fmt.Errorf("%s runs with the configuration of Brokerium; only adopted nodes are taken over", n.Name)
+	case !takeover && adopted(n):
 		return map[string]any{"skipped": "adopted node keeps its own server.properties"}, nil
 	}
 	host := advertised(x, a, n)
@@ -534,7 +549,15 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	}
 	props, secret := renderServer(nodeRender{settings: s, docker: docker, role: a.Role, host: host, bind: bind, dirs: dirs,
 		id: a.NodeID, rack: a.Rack, quorumKind: kind, quorum: quorum, security: security})
-	configure(props, valuesFor(cfg, a.Role, a.NodeID))
+	configure(props, valuesFor(cfg, a.NodeID))
+	imported, err := m.importedSecrets(ctx, x.Cluster.ID, n.ID)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range imported {
+		delete(props, k)
+		secret[k] = v
+	}
 	heap := s.BrokerHeap
 	if a.Role == RoleController {
 		heap = s.ControllerHeap
@@ -565,7 +588,7 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	limits := LogLimits(cfg)
 	// Agents before 0.5.0 ignore the limits of the log files and LOG_DIR.
 	wc := &agentv1.WriteConfig{Properties: props, HeapOpts: heap, KafkaOpts: opts, LogDir: dirs.logs,
-		Logging: &agentv1.KafkaLogging{MaxAgeDays: limits.MaxAgeDays, MaxFiles: limits.MaxFiles}}
+		Logging: &agentv1.KafkaLogging{MaxAgeDays: limits.MaxAgeDays, MaxFiles: limits.MaxFiles}, Takeover: takeover}
 	if len(secret) > 0 {
 		if wc.SealedProperties, err = SealProperties(n, secret); err != nil {
 			return nil, err

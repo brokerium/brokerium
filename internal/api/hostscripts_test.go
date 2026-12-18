@@ -292,3 +292,65 @@ func TestUninstallScript(t *testing.T) {
 		})
 	}
 }
+
+// takeoverBlock is the part of the install script that checks BROKERIUM_AGENT_TAKEOVER_UNIT and
+// builds the sudo rule for that unit.
+func takeoverBlock(t *testing.T) string {
+	t.Helper()
+	i := strings.Index(installScript, `TAKEOVER_UNIT="${BROKERIUM_AGENT_TAKEOVER_UNIT-`)
+	end := strings.Index(installScript[i:], "\nfi\n")
+	if i < 0 || end < 0 {
+		t.Fatal("the install script has no takeover unit")
+	}
+	return installScript[i : i+end+len("\nfi\n")]
+}
+
+func TestInstallScriptTakeoverUnit(t *testing.T) {
+	t.Parallel()
+	block := takeoverBlock(t)
+	tests := []struct {
+		name, unit, previous, want, fails string
+	}{
+		{"none", "", "", "", ""},
+		{"unit", "kafka.service", "", ", /usr/bin/systemctl stop kafka.service, /usr/bin/systemctl start kafka.service, " +
+			"/usr/bin/systemctl disable kafka.service, /usr/bin/systemctl enable kafka.service", ""},
+		{"template instance", "kafka@broker-1.service", "", ", /usr/bin/systemctl stop kafka@broker-1.service, /usr/bin/systemctl start " +
+			"kafka@broker-1.service, /usr/bin/systemctl disable kafka@broker-1.service, /usr/bin/systemctl enable kafka@broker-1.service", ""},
+		{"kept from the earlier install", "-", "confluent-server.service", ", /usr/bin/systemctl stop confluent-server.service, " +
+			"/usr/bin/systemctl start confluent-server.service, /usr/bin/systemctl disable confluent-server.service, " +
+			"/usr/bin/systemctl enable confluent-server.service", ""},
+		{"dropped", "", "kafka.service", "", ""},
+		{"unit of Brokerium", "brokerium-kafka.service", "", "", "a unit of Brokerium"},
+		{"no service", "kafka", "", "", "unsupported BROKERIUM_AGENT_TAKEOVER_UNIT"},
+		{"socket", "kafka.socket", "", "", "unsupported BROKERIUM_AGENT_TAKEOVER_UNIT"},
+		{"second command", "kafka.service, /bin/sh", "", "", "unsupported BROKERIUM_AGENT_TAKEOVER_UNIT"},
+		{"sudoers separator", "kafka:1.service", "", "", "unsupported BROKERIUM_AGENT_TAKEOVER_UNIT"},
+		{"option", "-kafka.service", "", "", "unsupported BROKERIUM_AGENT_TAKEOVER_UNIT"},
+		{"path", "../kafka.service", "", "", "unsupported BROKERIUM_AGENT_TAKEOVER_UNIT"},
+	}
+	for _, tt := range tests {
+		script := "previous() { [ \"$1\" != BROKERIUM_AGENT_TAKEOVER_UNIT ] || printf '%s' \"$PREVIOUS\"; }\nSYSTEMCTL=/usr/bin/systemctl\n" +
+			block + "printf '%s' \"$TAKEOVER_RULE\"\n"
+		cmd := exec.Command("sh", "-eu", "-c", script)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "PREVIOUS=" + tt.previous}
+		if tt.unit != "-" {
+			cmd.Env = append(cmd.Env, "BROKERIUM_AGENT_TAKEOVER_UNIT="+tt.unit)
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		switch {
+		case tt.fails != "" && (err == nil || !strings.Contains(stderr.String(), tt.fails)):
+			t.Errorf("%s: %v, %q, want a failure with %q", tt.name, err, stderr.String(), tt.fails)
+		case tt.fails == "" && (err != nil || string(out) != tt.want):
+			t.Errorf("%s: rule %q (%v, %s), want %q", tt.name, out, err, stderr.String(), tt.want)
+		}
+	}
+	for _, want := range []string{`$SYSTEMCTL disable brokerium-kafka.service$TAKEOVER_RULE` + "\nEOF",
+		`[ -z "$TAKEOVER_UNIT" ] || echo "BROKERIUM_AGENT_TAKEOVER_UNIT=${TAKEOVER_UNIT}"`,
+		"Environment=BROKERIUM_KAFKA_CONFIG=$KAFKA_CONFIG\nExecStart=$KAFKA_DIR/current/bin/kafka-server-start.sh \\${BROKERIUM_KAFKA_CONFIG}\n"} {
+		if !strings.Contains(installScript, want) {
+			t.Errorf("the install script lacks %q", want)
+		}
+	}
+}

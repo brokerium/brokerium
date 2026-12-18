@@ -208,3 +208,21 @@ func TestInvalidError(t *testing.T) {
 		t.Errorf("Error() = %q", got)
 	}
 }
+
+func TestCheckKeptValues(t *testing.T) {
+	t.Parallel()
+	k := managedChecker(t)
+	k.stored = &store.KafkaConfiguration{Cluster: map[string]string{"confluent.custom": "x"},
+		Brokers: map[int32]map[string]string{101: {"num.partitions": "3"}, 1: {"log.segment.bytes": "536870912"}}}
+	got, problems := k.check(Desired{Cluster: map[string]string{"confluent.custom": "x"},
+		Brokers: map[int32]map[string]string{101: {"num.partitions": "3"}, 1: {"log.segment.bytes": "536870912"}}})
+	if len(problems) != 0 || got.Cluster["confluent.custom"] != "x" || got.Brokers[101]["num.partitions"] != "3" ||
+		got.Brokers[1]["log.segment.bytes"] != "536870912" {
+		t.Errorf("values a takeover kept: %v, problems %v", got, problems)
+	}
+	_, problems = k.check(Desired{Cluster: map[string]string{"confluent.custom": "y"},
+		Brokers: map[int32]map[string]string{101: {"num.partitions": "6"}, 1: {"log.segment.bytes": "1073741824"}}})
+	if len(problems) != 3 {
+		t.Errorf("changed values pass: problems %v", problems)
+	}
+}

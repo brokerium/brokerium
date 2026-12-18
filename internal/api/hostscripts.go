@@ -89,6 +89,9 @@ const installTemplate = `#!/bin/sh
 #   BROKERIUM_AGENT_KAFKA_DIR                      Kafka releases, default {{.KafkaDir}}
 #   BROKERIUM_AGENT_KAFKA_CONFIG                   adopt a running node: its server.properties
 #   BROKERIUM_AGENT_PREINSTALLED                   and its Kafka installation directory
+#   BROKERIUM_AGENT_TAKEOVER_UNIT                  the operator's systemd unit of an adopted node,
+#                                                  which Brokerium stops and disables when it
+#                                                  takes the node over, such as kafka.service
 #   HTTPS_PROXY, NO_PROXY                          HTTP CONNECT proxy for the downloads and for the
 #                                                  agent; pass them after sudo, which drops them
 #   BROKERIUM_AGENT_TRANSPORT                      mtls (default) or insecure: signed messages for
@@ -194,6 +197,23 @@ fi
 case "$KAFKA_CONFIG" in
   [!/]*|*[!A-Za-z0-9._/@:+-]*) echo "unsupported path $KAFKA_CONFIG: use an absolute path of letters, digits and ._/@:+-" >&2; exit 1 ;;
 esac
+# The operator's unit of an adopted node, which the agent may stop, start, disable and enable to
+# take the node over (ADR 0028); an empty BROKERIUM_AGENT_TAKEOVER_UNIT drops it.
+TAKEOVER_UNIT="${BROKERIUM_AGENT_TAKEOVER_UNIT-$(previous BROKERIUM_AGENT_TAKEOVER_UNIT)}"
+TAKEOVER_RULE=
+if [ -n "$TAKEOVER_UNIT" ]; then
+  case "$TAKEOVER_UNIT" in
+    brokerium-*) echo "BROKERIUM_AGENT_TAKEOVER_UNIT $TAKEOVER_UNIT is a unit of Brokerium, not the operator's unit that runs Kafka" >&2; exit 1 ;;
+    *[!A-Za-z0-9_.@-]* | [!A-Za-z0-9]*) TAKEOVER_UNIT=invalid/ ;;
+    *.service) ;;
+    *) TAKEOVER_UNIT=invalid/ ;;
+  esac
+  if [ "$TAKEOVER_UNIT" = invalid/ ] || [ ${#TAKEOVER_UNIT} -gt 208 ]; then
+    echo "unsupported BROKERIUM_AGENT_TAKEOVER_UNIT: use the name of a systemd service of letters, digits and _.@-, such as kafka.service" >&2
+    exit 1
+  fi
+  TAKEOVER_RULE=", $SYSTEMCTL stop $TAKEOVER_UNIT, $SYSTEMCTL start $TAKEOVER_UNIT, $SYSTEMCTL disable $TAKEOVER_UNIT, $SYSTEMCTL enable $TAKEOVER_UNIT"
+fi
 PROXY="${HTTPS_PROXY:-${https_proxy:-}}"
 NOPROXY="${NO_PROXY:-${no_proxy:-}}"
 if [ -n "$PROXY" ]; then
@@ -234,7 +254,7 @@ esac
 RULE=$(mktemp {{.SudoersTemp}})
 cat > "$RULE" <<EOF
 Defaults:brokerium-agent !requiretty
-brokerium-agent ALL=(root) NOPASSWD: $SYSTEMCTL start {{.KafkaUnit}}, $SYSTEMCTL stop {{.KafkaUnit}}, $SYSTEMCTL restart {{.KafkaUnit}}, $SYSTEMCTL enable {{.KafkaUnit}}, $SYSTEMCTL disable {{.KafkaUnit}}
+brokerium-agent ALL=(root) NOPASSWD: $SYSTEMCTL start {{.KafkaUnit}}, $SYSTEMCTL stop {{.KafkaUnit}}, $SYSTEMCTL restart {{.KafkaUnit}}, $SYSTEMCTL enable {{.KafkaUnit}}, $SYSTEMCTL disable {{.KafkaUnit}}$TAKEOVER_RULE
 EOF
 chmod 0440 "$RULE"
 if ! visudo -cf "$RULE" >/dev/null; then
@@ -330,6 +350,7 @@ umask 077
   echo "BROKERIUM_AGENT_KAFKA_DIR=${KAFKA_DIR}"
   [ -z "$ADOPT_CONFIG" ] || echo "BROKERIUM_AGENT_KAFKA_CONFIG=${ADOPT_CONFIG}"
   [ -z "$PREINSTALLED" ] || echo "BROKERIUM_AGENT_PREINSTALLED=${PREINSTALLED}"
+  [ -z "$TAKEOVER_UNIT" ] || echo "BROKERIUM_AGENT_TAKEOVER_UNIT=${TAKEOVER_UNIT}"
   [ -z "${BROKERIUM_AGENT_TRANSPORT:-}" ] || echo "BROKERIUM_AGENT_TRANSPORT=${BROKERIUM_AGENT_TRANSPORT}"
   [ -z "${BROKERIUM_AGENT_TLS:-}" ] || echo "BROKERIUM_AGENT_TLS=${BROKERIUM_AGENT_TLS}"
   [ -z "${BROKERIUM_AGENT_CA_FILE:-}" ] || echo "BROKERIUM_AGENT_CA_FILE=${BROKERIUM_AGENT_CA_FILE}"
@@ -348,7 +369,9 @@ Group=kafka
 UMask=0007
 EnvironmentFile=-$STATE/kafka.env
 Environment=LOG_DIR=$LOG_DIR
-ExecStart=$KAFKA_DIR/current/bin/kafka-server-start.sh $KAFKA_CONFIG
+# kafka.env of the agent overrides it once the node is taken over.
+Environment=BROKERIUM_KAFKA_CONFIG=$KAFKA_CONFIG
+ExecStart=$KAFKA_DIR/current/bin/kafka-server-start.sh \${BROKERIUM_KAFKA_CONFIG}
 KillSignal=SIGTERM
 SuccessExitStatus=143
 TimeoutStopSec=120

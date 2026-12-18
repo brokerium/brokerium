@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -68,6 +69,8 @@ type Kafka struct {
 	// Kafka JVM was not up yet.
 	hostFacts  *agentv1.HostFacts
 	factsRetry time.Duration
+	// takeover mirrors state.Takeover for readers that do not hold mu.
+	takeover atomic.Pointer[takeoverState]
 }
 
 type nodeState struct {
@@ -78,6 +81,7 @@ type nodeState struct {
 	Logging       *logLimits        `json:"logging,omitempty"`
 	Artifacts     []artifact        `json:"artifacts,omitempty"`
 	Running       bool              `json:"running"`
+	Takeover      *takeoverState    `json:"takeover,omitempty"`
 }
 
 func newKafka(cfg Config) *Kafka {
@@ -91,7 +95,9 @@ func newKafka(cfg Config) *Kafka {
 	if k.state.Installed == nil {
 		k.state.Installed = map[string]string{}
 	}
-	if v := detectVersion(cfg.Preinstalled); v != "" {
+	k.takeover.Store(k.state.Takeover)
+	// A node that was taken over runs the release from the directory of the agent.
+	if v := detectVersion(cfg.Preinstalled); v != "" && k.state.Takeover == nil {
 		k.state.Installed[v] = cfg.Preinstalled
 		if k.state.ActiveVersion == "" {
 			k.state.ActiveVersion = v
@@ -103,17 +109,18 @@ func newKafka(cfg Config) *Kafka {
 func (k *Kafka) statePath() string { return filepath.Join(k.cfg.DataDir, "state.json") }
 
 func (k *Kafka) configPath() string {
-	if k.cfg.KafkaConfig != "" {
+	if k.Adopted() {
 		return k.cfg.KafkaConfig
 	}
-	return filepath.Join(k.cfg.DataDir, "server.properties")
+	return k.ownConfigPath()
 }
 
 // errAdopted refuses changes that belong to the operator of an adopted node.
 var errAdopted = errors.New("this node was adopted with --kafka-config; its configuration and storage are managed outside Brokerium")
 
-// Adopted reports whether the node runs with an operator-owned configuration.
-func (k *Kafka) Adopted() bool { return k.cfg.KafkaConfig != "" }
+// Adopted reports whether the node runs with an operator-owned configuration: it was adopted and
+// not taken over.
+func (k *Kafka) Adopted() bool { return k.cfg.KafkaConfig != "" && k.takenOver() == nil }
 
 func (k *Kafka) saveState() {
 	raw, _ := json.MarshalIndent(k.state, "", "  ")
@@ -148,17 +155,26 @@ func (k *Kafka) home(version string) (string, error) {
 	return h, nil
 }
 
-// Install makes a Kafka release available, verifying the SHA-512 published by Apache.
-func (k *Kafka) Install(ctx context.Context, version, mirror string) (string, error) {
+// Install makes a Kafka release available, verifying the SHA-512 published by Apache. own
+// installs it into the Kafka directory of the agent even when the release is the operator's
+// installation of an adopted node, which the node keeps running until SwitchUnit.
+func (k *Kafka) Install(ctx context.Context, version, mirror string, own bool) (string, error) {
 	if !versionRe.MatchString(version) {
 		return "", fmt.Errorf("invalid version %q", version)
 	}
+	dest := filepath.Join(k.cfg.KafkaDir, version)
 	k.mu.Lock()
-	if h, ok := k.state.Installed[version]; ok {
-		k.mu.Unlock()
+	h, ok := k.state.Installed[version]
+	k.mu.Unlock()
+	switch {
+	case own && k.cfg.Preinstalled != "" && filepath.Clean(k.cfg.Preinstalled) == dest:
+		return "", fmt.Errorf("the operator's Kafka installation is %s, the directory of the agent for Kafka %s: "+
+			"run the install command with another BROKERIUM_AGENT_KAFKA_DIR", dest, version)
+	case own && detectVersion(dest) == version:
+		return "already installed at " + dest, nil
+	case ok && (!own || h == dest):
 		return "already installed at " + h, nil
 	}
-	k.mu.Unlock()
 	file, archives, sumURLs := release(version, mirror)
 	want, err := fetchSHA512(ctx, sumURLs, stallTimeout)
 	if err != nil {
@@ -188,7 +204,6 @@ func (k *Kafka) Install(ctx context.Context, version, mirror string) (string, er
 	if !strings.EqualFold(got, want) {
 		return "", fmt.Errorf("checksum mismatch for %s", file)
 	}
-	dest := filepath.Join(k.cfg.KafkaDir, version)
 	_ = os.RemoveAll(dest)
 	if err := extractTarGz(archive, dest); err != nil {
 		return "", err
@@ -197,7 +212,9 @@ func (k *Kafka) Install(ctx context.Context, version, mirror string) (string, er
 		return "", fmt.Errorf("extracted archive does not contain Kafka %s", version)
 	}
 	k.mu.Lock()
-	k.state.Installed[version] = dest
+	if _, ok := k.state.Installed[version]; !ok || !own {
+		k.state.Installed[version] = dest
+	}
 	if k.state.ActiveVersion == "" {
 		// The first release on a fresh host is what formatting and the first start use.
 		k.state.ActiveVersion = version
@@ -413,7 +430,11 @@ func extractTarGz(archive, dest string) error {
 // KAFKA_OPTS and the limits of its log files. They take effect at the next start. secret are the
 // properties the server sealed; with them, only the group of Kafka reads server.properties.
 func (k *Kafka) WriteConfig(c *agentv1.WriteConfig, secret map[string]string) error {
-	if k.Adopted() {
+	path := k.ownConfigPath()
+	switch {
+	case c.GetTakeover() && !k.Adopted():
+		return errNotAdopted
+	case !c.GetTakeover() && k.Adopted():
 		return errAdopted
 	}
 	props, heap := c.GetProperties(), c.GetHeapOpts()
@@ -447,9 +468,9 @@ func (k *Kafka) WriteConfig(c *agentv1.WriteConfig, secret map[string]string) er
 	var b strings.Builder
 	b.WriteString("# Managed by brokerium-agent; changes are overwritten.\n")
 	for _, key := range slices.Sorted(maps.Keys(all)) {
-		fmt.Fprintf(&b, "%s=%s\n", key, all[key])
+		fmt.Fprintf(&b, "%s=%s\n", key, escapeProperty(all[key]))
 	}
-	if err := k.writeServerProperties([]byte(b.String()), len(secret) > 0); err != nil {
+	if err := k.writeServerProperties(path, []byte(b.String()), len(secret) > 0); err != nil {
 		return err
 	}
 	k.mu.Lock()
@@ -461,8 +482,7 @@ func (k *Kafka) WriteConfig(c *agentv1.WriteConfig, secret map[string]string) er
 
 // writeServerProperties replaces server.properties atomically: readable for everyone, or with
 // secrets for the group of Kafka only, like the managed files.
-func (k *Kafka) writeServerProperties(data []byte, secret bool) error {
-	path := k.configPath()
+func (k *Kafka) writeServerProperties(path string, data []byte, secret bool) error {
 	mode := os.FileMode(0o644)
 	if secret {
 		mode = managedFileMode

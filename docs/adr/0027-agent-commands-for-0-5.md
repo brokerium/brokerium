@@ -1,7 +1,7 @@
 # ADR 0027: Agent commands for files, artifacts, host facts and autostart
 
 - Status: accepted
-- Date: 2026-11-20, refined 2026-12-18 with the implementation
+- Date: 2026-11-20, refined 2026-12-18 with the implementation and the takeover commands
 - Extends: [ADR 0009](0009-agent-protocol.md)
 
 ## Context
@@ -17,7 +17,8 @@ own choice.
 
 - **Capabilities.** The agent announces what it supports in its hello message (`capabilities`,
   field 3): `sealed-files`, `artifacts`, `autostart` (only agents that run Kafka as a systemd
-  unit), `host-facts`, `paths` and `logging`. The server stores the capabilities it knows with
+  unit), `host-facts`, `paths`, `logging`, `sealed-config` and `takeover` (again only agents with
+  Kafka as a systemd unit). The server stores the capabilities it knows with
   the node and refuses a feature on a node whose agent lacks it, with an error that names the
   agent version it needs and asks to run the install command again.
 - **Sealed payloads.** The agent creates an X25519 key pair in its state directory (`seal.key`,
@@ -63,6 +64,31 @@ own choice.
   before it enrolls or connects, so an expired certificate or a used join token does not keep
   Kafka down; a child process starts after the enrollment, since it ends with an agent that
   cannot enroll.
+- **Takeover** ([ADR 0028](0028-takeover-of-existing-nodes.md)), capability `takeover`.
+  **InspectKafka** (field 20 of `Command`, answered in `inspection`, field 6 of `CommandResult`)
+  changes nothing: it reads the operator's `server.properties` (the one in the command line of
+  the Kafka process, else in `ExecStart` of the unit, else `--kafka-config`, with the `--override`
+  options of the command line) with its SHA-256, the unit (`systemctl show`: `ExecStart`, `User`,
+  `Environment`, `EnvironmentFiles`, `FragmentPath`, the states and the main PID), the JVM options
+  of the running process (from `/proc/<pid>/environ` when the agent may read it, else from the
+  command line as `kafka-run-class.sh` assembles it, with its `-javaagent` options), the release
+  in its `libs` and the data directories. Entries whose names hold a password, a secret, a key,
+  credentials or JAAS settings are sealed for a key pair the server makes for the inspection
+  (`seal_public_key`) or left out, and system properties and variables with such names lose their
+  values. `InstallKafka` with `own_directory` (field 3) installs the release into the directory
+  of the agent although the node runs it from the operator's installation, which it keeps until
+  the switch; `WriteConfig` with `takeover` (field 7) writes the agent's own `server.properties`
+  of an adopted node and never the operator's. **SwitchUnit** (field 21) stops and disables the
+  operator's unit, records the takeover in the state of the agent and starts and enables
+  `brokerium-kafka.service` with that file and release; the node keeps the data directories of the
+  operator's configuration and is no longer adopted. With `rollback` it stops and disables
+  `brokerium-kafka.service`, forgets the takeover and enables and starts the operator's unit; an
+  empty `unit` restarts `brokerium-kafka.service` on an adopted node whose own unit the operator
+  stopped already. The install script grants exactly `systemctl stop`, `start`, `disable` and
+  `enable` of the unit in `BROKERIUM_AGENT_TAKEOVER_UNIT`, a service named with letters, digits
+  and `_.@-` that is not one of Brokerium, and passes it to the agent. Its static unit starts Kafka
+  with `${BROKERIUM_KAFKA_CONFIG}`, which `kafka.env` of the agent sets to the file it runs with.
+  `WriteConfig` escapes backslashes in values, so that Kafka reads imported values unchanged.
 - **Host facts.** The hello carries host facts (`host_facts`, field 18 of `NodeStatus`), and so
   does a later status or command result when the agent read them again: every five minutes and
   after installing, starting, stopping or wiping Kafka. They are the OS and kernel, memory, swap,

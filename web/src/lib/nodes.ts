@@ -12,6 +12,7 @@ export const CAPABILITY_LABELS: Record<AgentCapability, string> = {
   paths: 'Reports several data directories and the metadata and log directories',
   logging: 'Bounds the Kafka log files',
   'sealed-config': 'Writes passwords into the Kafka configuration and creates SCRAM users when it formats the storage',
+  takeover: 'Takes over the unit, configuration and installation of an adopted node',
 };
 
 /** A labeled value in the details of a node. */

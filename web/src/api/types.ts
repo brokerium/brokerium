@@ -700,7 +700,8 @@ export type AgentCapability =
   | 'host-facts'
   | 'paths'
   | 'logging'
-  | 'sealed-config';
+  | 'sealed-config'
+  | 'takeover';
 
 /** Host facts of an agent from 0.5.0; numbers it cannot read are -1. */
 export interface HostFacts {

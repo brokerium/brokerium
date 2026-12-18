@@ -76,6 +76,25 @@ type checker struct {
 	heaps [2]string
 	// logging are the stored limits of the Kafka logs.
 	logging *store.LogLimits
+	// stored is the stored configuration, whose values a takeover may have kept although the
+	// configuration cannot set them (ADR 0028).
+	stored *store.KafkaConfiguration
+}
+
+// kept reports whether a value is stored unchanged for the cluster, or for node id when it is not
+// nil. Values that a takeover kept from the operator's server.properties stay until they change,
+// also where the configuration cannot set them: unknown keys, static keys of single nodes and the
+// values of controllers.
+func (k checker) kept(id *int32, name, value string) bool {
+	if k.stored == nil {
+		return false
+	}
+	values := k.stored.Cluster
+	if id != nil {
+		values = k.stored.Brokers[*id]
+	}
+	v, ok := values[name]
+	return ok && v == value
 }
 
 // dynamicAlternatives are the dynamic keys that do what a static one does.
@@ -103,6 +122,9 @@ func (k checker) check(d Desired) (Desired, []Problem) {
 		case key.UpdateMode == kafkaconfig.PerBroker:
 			err = fmt.Errorf("%s changes only for single brokers; set it per broker", name)
 		}
+		if err != nil && k.kept(nil, name, d.Cluster[name]) {
+			value, err = d.Cluster[name], nil
+		}
 		if err != nil {
 			problems = append(problems, Problem{Key: name, Message: err.Error()})
 			continue
@@ -110,7 +132,9 @@ func (k checker) check(d Desired) (Desired, []Problem) {
 		out.Cluster[name] = value
 	}
 	for _, id := range slices.Sorted(maps.Keys(d.Brokers)) {
-		if !k.brokers[id] {
+		if !k.brokers[id] && slices.ContainsFunc(slices.Collect(maps.Keys(d.Brokers[id])), func(name string) bool {
+			return !k.kept(&id, name, d.Brokers[id][name])
+		}) {
 			problems = append(problems, Problem{Key: "", Broker: &id, Message: fmt.Sprintf("broker %d is not registered in the cluster", id)})
 			continue
 		}
@@ -118,6 +142,9 @@ func (k checker) check(d Desired) (Desired, []Problem) {
 			key, value, err := k.value(name, d.Brokers[id][name])
 			if err == nil && key.ReadOnly {
 				err = fmt.Errorf("%s is static and applies to every node through server.properties; set it for the whole cluster", name)
+			}
+			if err != nil && k.kept(&id, name, d.Brokers[id][name]) {
+				value, err = d.Brokers[id][name], nil
 			}
 			if err != nil {
 				problems = append(problems, Problem{Key: name, Broker: &id, Message: fmt.Sprintf("broker %d: %v", id, err)})

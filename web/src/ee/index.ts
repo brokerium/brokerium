@@ -18,12 +18,14 @@ import type {
 import { ClusterDefaultsAction } from './brokers/ClusterDefaultsAction';
 import { ConfigurationPlanView } from './configuration/ConfigurationPlanView';
 import { NewClusterPlanView } from './configuration/NewClusterPlanView';
-import { CONFIGURATION, MESSAGE_TOOLS, MONITORING, PROBLEMS, SECURITY } from './features';
+import { CONFIGURATION, MESSAGE_TOOLS, MONITORING, NODE_TAKEOVER, PROBLEMS, SECURITY } from './features';
 import { DeleteOffsetsAction } from './group/DeleteOffsetsAction';
 import { ResetOffsetsAction } from './group/ResetOffsetsAction';
 import { ProblemCountsCell } from './problems/ProblemCountsCell';
 import { ListenersPanel } from './security/ListenersPanel';
 import { NewClusterListenersPlanView } from './security/NewClusterListenersPlanView';
+import { TakeoverAction } from './takeover/TakeoverAction';
+import { TakeoverPlanView } from './takeover/TakeoverPlanView';
 import { CopyMessagesAction } from './topic/CopyMessagesAction';
 import { DeleteRecordsAction } from './topic/DeleteRecordsAction';
 import { ElectLeadersAction } from './topic/ElectLeadersAction';
@@ -81,6 +83,7 @@ export const groupActions: GroupAction[] = [
 
 export const brokersTabActions: BrokersTabAction[] = [
   { feature: CONFIGURATION, label: 'Cluster defaults', Component: ClusterDefaultsAction },
+  { feature: NODE_TAKEOVER, label: 'Take over nodes', Component: TakeoverAction },
 ];
 
 export const securityPanels: SecurityPanel[] = [
@@ -98,4 +101,5 @@ export const planViews: PlanView[] = [
   { type: 'apply-configuration', Component: ConfigurationPlanView },
   { type: 'bootstrap-cluster', Component: NewClusterPlanView },
   { type: 'bootstrap-cluster', Component: NewClusterListenersPlanView },
+  { type: 'takeover-nodes', Component: TakeoverPlanView },
 ];

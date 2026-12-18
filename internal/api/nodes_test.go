@@ -236,7 +236,7 @@ func TestInstallScriptPrivileges(t *testing.T) {
 	t.Parallel()
 	const rule = "brokerium-agent ALL=(root) NOPASSWD: $SYSTEMCTL start brokerium-kafka.service, " +
 		"$SYSTEMCTL stop brokerium-kafka.service, $SYSTEMCTL restart brokerium-kafka.service, " +
-		"$SYSTEMCTL enable brokerium-kafka.service, $SYSTEMCTL disable brokerium-kafka.service\n"
+		"$SYSTEMCTL enable brokerium-kafka.service, $SYSTEMCTL disable brokerium-kafka.service$TAKEOVER_RULE\n"
 	if strings.Count(installScript, "NOPASSWD") != 1 || !strings.Contains(installScript, "\n"+rule) {
 		t.Errorf("the sudo rule must allow only %q", rule)
 	}

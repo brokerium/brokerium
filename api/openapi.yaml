@@ -3546,6 +3546,28 @@ components:
               type: string
               enum: [all, node]
               description: all (the default) listens on every address of the host, node on the advertised host of each node.
+        takeover-nodes:
+          type: object
+          description: >-
+            Brokerium Enterprise, feature `node-takeover`. Takes over adopted nodes of an agent
+            cluster, all of them or those of `nodeIds`: their agents read the operator's
+            server.properties, unit and JVM options, and the plan imports them into the settings,
+            the listener model and the configuration of the cluster, keeping every key, and lists
+            for each node the rendered result next to the original in `details.nodes` (secrets stay
+            sealed and are not shown). Confirm with the cluster name. The operation saves the
+            import, then one node at a time installs the same Kafka release into the directory of
+            the agent, writes the configuration, stops and disables the operator's unit, starts
+            brokerium-kafka.service, waits until the node is back with every replica in sync and
+            the new process runs the release, and checks the health of the cluster. A node whose new
+            unit does not come up starts its old unit again and the operation stops. Refuses nodes
+            whose agents lack the capability `takeover` or the unit of
+            `BROKERIUM_AGENT_TAKEOVER_UNIT`, TLS and SASL listeners and ZooKeeper. Audited as
+            `cluster.takeover`.
+          properties:
+            nodeIds:
+              type: array
+              items: { type: integer, format: int32 }
+              description: Kafka node ids of adopted nodes; none for every adopted node of the cluster.
         remove-jmx-exporter:
           type: object
           description: >-
@@ -3883,13 +3905,13 @@ components:
         agentVersion: { type: string, description: The version the agent announced when it last connected. }
         capabilities:
           type: array
-          items: { type: string, enum: [sealed-files, artifacts, autostart, host-facts, paths, logging, sealed-config] }
+          items: { type: string, enum: [sealed-files, artifacts, autostart, host-facts, paths, logging, sealed-config, takeover] }
           description: >-
             What the agent supports beyond the commands of agents before 0.5.0, announced when it
             connects; empty for older agents. Features that need a capability the agent lacks are
-            refused with the agent version they need. autostart is announced by agents that run
-            Kafka as a systemd unit. Capabilities of later agents that this server does not know
-            are left out.
+            refused with the agent version they need. autostart and takeover are announced by agents
+            that run Kafka as a systemd unit. Capabilities of later agents that this server does not
+            know are left out.
         sealPublicKey:
           type: [string, "null"]
           format: byte

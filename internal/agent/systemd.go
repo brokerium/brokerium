@@ -53,8 +53,11 @@ func (k *Kafka) kafkaEnvPath() string { return filepath.Join(k.cfg.DataDir, "kaf
 func (k *Kafka) currentLink() string { return filepath.Join(k.cfg.KafkaDir, "current") }
 
 // controlUnit starts, stops or restarts the Kafka unit: directly as root, otherwise through sudo.
-func (k *Kafka) controlUnit(action string) error {
-	name, args := k.systemctl, []string{action, kafkaUnit}
+func (k *Kafka) controlUnit(action string) error { return k.control(action, kafkaUnit) }
+
+// control runs systemctl action for unit: the Kafka unit, or the takeover unit of an adopted node.
+func (k *Kafka) control(action, unit string) error {
+	name, args := k.systemctl, []string{action, unit}
 	if !k.root {
 		name, args = "sudo", append([]string{"-n", k.systemctl}, args...)
 	}
@@ -66,14 +69,14 @@ func (k *Kafka) controlUnit(action string) error {
 	switch {
 	case !k.root && errors.Is(err, exec.ErrNotFound):
 		return fmt.Errorf("%s %s: sudo is not installed; the agent runs without root and controls Kafka through sudo with the rule in %s",
-			action, kafkaUnit, sudoersFile)
+			action, unit, sudoersFile)
 	case !k.root && (strings.HasPrefix(msg, "sudo:") || strings.HasPrefix(msg, "Sorry, user")):
 		return fmt.Errorf("%s %s: sudo refused (%s); the agent needs the rule in %s: run the install script again",
-			action, kafkaUnit, msg, sudoersFile)
+			action, unit, msg, sudoersFile)
 	case msg != "":
-		return fmt.Errorf("systemctl %s %s: %w: %s", action, kafkaUnit, err, msg)
+		return fmt.Errorf("systemctl %s %s: %w: %s", action, unit, err, msg)
 	default:
-		return fmt.Errorf("systemctl %s %s: %w", action, kafkaUnit, err)
+		return fmt.Errorf("systemctl %s %s: %w", action, unit, err)
 	}
 }
 
@@ -160,6 +163,8 @@ func (k *Kafka) writeKafkaEnv(version string) error {
 	if err != nil {
 		return fmt.Errorf("writing %s: %w", k.kafkaEnvPath(), err)
 	}
+	// The static unit starts Kafka with this file, which a takeover changes (ADR 0028).
+	env = append(env, "BROKERIUM_KAFKA_CONFIG="+k.configPath())
 	content := "# Managed by brokerium-agent; changes are overwritten.\n" + strings.Join(env, "\n") + "\n"
 	return writeFileAtomic(k.kafkaEnvPath(), []byte(content), 0o644)
 }

@@ -536,7 +536,9 @@ installs, and the agent refuses a file with another checksum.
 ### Adopting running nodes
 
 Set `BROKERIUM_AGENT_KAFKA_CONFIG` to the node's `server.properties` and
-`BROKERIUM_AGENT_PREINSTALLED` to its Kafka directory. The agent then never rewrites that
+`BROKERIUM_AGENT_PREINSTALLED` to its Kafka directory, and with Brokerium Enterprise
+`BROKERIUM_AGENT_TAKEOVER_UNIT` to the systemd unit that runs Kafka, such as `kafka.service`, so
+that Brokerium can [take the node over](clusters.md#takeover-of-adopted-nodes) later. The agent then never rewrites that
 configuration and never formats storage; the server binds the node to the cluster from its
 `meta.properties` (node id, role). Restarts and upgrades work; reconfiguration stays with
 you. A node with `process.roles=broker,controller` becomes a
@@ -544,6 +546,14 @@ you. A node with `process.roles=broker,controller` becomes a
 and the `meta.properties` of the first log directory as `brokerium-agent`, so both must be
 readable for the `kafka` group or for everyone. Agents on the brokers of a ZooKeeper-based
 cluster report the exact Kafka release of their node; node operations need KRaft.
+
+`BROKERIUM_AGENT_TAKEOVER_UNIT` names a service of letters, digits and `_.@-` that is not a unit of
+Brokerium. The installer adds exactly `systemctl stop`, `start`, `disable` and `enable` of that unit
+to the sudo rule of the agent, next to those of `brokerium-kafka.service`, and passes the unit to
+the agent, which then announces the capability `takeover`. Run the install command again with the
+variable on hosts adopted before; an empty value drops the unit again. The agent reads the unit
+with `systemctl show` and the JVM options from the command line of the Kafka process, so the
+operator's Kafka keeps running until the takeover switches the node.
 
 ### Remove an agent
 

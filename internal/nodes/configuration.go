@@ -212,16 +212,15 @@ func configure(props, values map[string]string) {
 }
 
 // valuesFor returns the values of a configuration for a node: the values for the whole cluster
-// and, on brokers and combined nodes, those for the node.
-func valuesFor(cfg *store.KafkaConfiguration, role string, id int32) map[string]string {
+// and those for the node. Nodes have values of their own as brokers with dynamic keys, and with
+// every key a takeover kept from the operator's server.properties, also on controllers (ADR 0028).
+func valuesFor(cfg *store.KafkaConfiguration, id int32) map[string]string {
 	out := make(map[string]string, len(cfg.Cluster))
 	for k, v := range cfg.Cluster {
 		out[k] = v
 	}
-	if runsBroker(role) {
-		for k, v := range cfg.Brokers[id] {
-			out[k] = v
-		}
+	for k, v := range cfg.Brokers[id] {
+		out[k] = v
 	}
 	return out
 }

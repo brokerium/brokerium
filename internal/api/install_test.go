@@ -162,7 +162,8 @@ func TestInstallScriptDirectories(t *testing.T) {
 				t.Errorf("the environment file names a single data directory too:\n%s", env)
 			}
 			kafka := h.read(t, l.KafkaUnitFile)
-			if unitLine(kafka, "Environment") != "LOG_DIR="+logs || unitLine(kafka, "ExecStart") != releases+"/current/bin/kafka-server-start.sh "+l.StateDir+"/server.properties" {
+			if unitLine(kafka, "Environment") != "LOG_DIR="+logs || unitLine(kafka, "ExecStart") != releases+"/current/bin/kafka-server-start.sh ${BROKERIUM_KAFKA_CONFIG}" ||
+				!strings.Contains(kafka, "\nEnvironment=BROKERIUM_KAFKA_CONFIG="+l.StateDir+"/server.properties\n") {
 				t.Errorf("Kafka unit:\n%s", kafka)
 			}
 			agent := h.read(t, l.AgentUnitFile)
@@ -315,6 +316,51 @@ func TestInstallScriptRefusesDirectories(t *testing.T) {
 				t.Errorf("the environment file was written: %v", err)
 			}
 		})
+	}
+}
+
+func TestInstallScriptTakeoverUnitRule(t *testing.T) {
+	t.Parallel()
+	h := newInstallHost(t, installShells(t)[0])
+	l := h.layout
+	rule := func() []string {
+		_, allowed, _ := strings.Cut(h.read(t, l.SudoersFile), "NOPASSWD: ")
+		return strings.Split(strings.TrimSpace(allowed), ", ")
+	}
+	systemctl := filepath.Join(h.base, "bin", "systemctl")
+	var want []string
+	for _, action := range []string{"start", "stop", "restart", "enable", "disable"} {
+		want = append(want, systemctl+" "+action+" brokerium-kafka.service")
+	}
+	takeover := slices.Clone(want)
+	for _, action := range []string{"stop", "start", "disable", "enable"} {
+		takeover = append(takeover, systemctl+" "+action+" kafka.service")
+	}
+	if code, out := h.install(t, "BROKERIUM_AGENT_TAKEOVER_UNIT=kafka.service"); code != 0 {
+		t.Fatalf("install exited with %d:\n%s", code, out)
+	}
+	if got := rule(); !slices.Equal(got, takeover) {
+		t.Errorf("the sudo rule allows %q, want exactly %q", got, takeover)
+	}
+	if env := h.read(t, l.EnvFile); !strings.Contains(env, "\nBROKERIUM_AGENT_TAKEOVER_UNIT=kafka.service\n") {
+		t.Errorf("the environment file lacks the takeover unit:\n%s", env)
+	}
+	// Installing again keeps the unit; an empty value drops it.
+	if code, out := h.install(t); code != 0 || !slices.Equal(rule(), takeover) {
+		t.Errorf("installing again: %d, rule %q\n%s", code, rule(), out)
+	}
+	if code, out := h.install(t, "BROKERIUM_AGENT_TAKEOVER_UNIT="); code != 0 || !slices.Equal(rule(), want) ||
+		strings.Contains(h.read(t, l.EnvFile), "TAKEOVER") {
+		t.Errorf("dropping the unit: %d, rule %q\n%s", code, rule(), out)
+	}
+	before := h.read(t, l.SudoersFile)
+	for _, unit := range []string{"kafka", "brokerium-agent.service", "kafka.service, /bin/sh", "kafka:1.service"} {
+		if code, _ := h.install(t, "BROKERIUM_AGENT_TAKEOVER_UNIT="+unit); code == 0 {
+			t.Errorf("the takeover unit %q is accepted", unit)
+		}
+	}
+	if h.read(t, l.SudoersFile) != before {
+		t.Error("a refused takeover unit changed the sudo rule")
 	}
 }
 

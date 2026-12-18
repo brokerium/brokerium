@@ -12,3 +12,5 @@ export const PROBLEMS = 'problems';
 export const CONFIGURATION = 'configuration';
 /** Id of the listeners, TLS and SASL of the clusters Brokerium creates in the Enterprise feature catalog. */
 export const SECURITY = 'security';
+/** Id of the takeover of adopted nodes in the Enterprise feature catalog. */
+export const NODE_TAKEOVER = 'node-takeover';

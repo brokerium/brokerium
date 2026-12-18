@@ -89,6 +89,9 @@ type Config struct {
 	// KafkaUser runs Kafka under this account when an agent running as root writes the systemd
 	// unit. Without root the agent uses the unit of the installer, which runs Kafka as kafka.
 	KafkaUser string
+	// TakeoverUnit is the operator's unit of an adopted node that the agent may stop, start,
+	// disable and enable to take the node over (ADR 0028).
+	TakeoverUnit string
 }
 
 // Agent is a running brokerium-agent.
@@ -134,6 +137,11 @@ func (c *Config) Check() error {
 		return fmt.Errorf("tls %s needs the insecure transport; mutual TLS always verifies the server CA", c.TLS)
 	case c.CAFile != "" && (c.Transport != TransportInsecure || c.TLS != TLSSystem):
 		return errors.New("a CA file applies to the insecure transport with tls system only")
+	}
+	if c.TakeoverUnit != "" {
+		if err := agentcfg.ValidateTakeoverUnit(c.TakeoverUnit); err != nil {
+			return fmt.Errorf("takeover unit: %w", err)
+		}
 	}
 	c.setDefaults()
 	if c.KafkaConfig != "" {
@@ -196,12 +204,12 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	return a, nil
 }
 
-// capabilities are the capabilities the agent announces; autostart needs Kafka as a systemd
-// unit.
+// capabilities are the capabilities the agent announces; autostart and takeover need Kafka as a
+// systemd unit.
 func (a *Agent) capabilities() []string {
 	var out []string
 	for _, c := range agentcaps.All() {
-		if c != agentcaps.Autostart || a.cfg.Process == "systemd" {
+		if (c != agentcaps.Autostart && c != agentcaps.Takeover) || a.cfg.Process == "systemd" {
 			out = append(out, c)
 		}
 	}
@@ -567,7 +575,7 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 // limits and jars of the Kafka process or its log files.
 func changesFacts(cmd *agentv1.Command) bool {
 	switch cmd.GetAction().(type) {
-	case *agentv1.Command_Install, *agentv1.Command_Start, *agentv1.Command_Stop, *agentv1.Command_Wipe:
+	case *agentv1.Command_Install, *agentv1.Command_Start, *agentv1.Command_Stop, *agentv1.Command_Wipe, *agentv1.Command_SwitchUnit:
 		return true
 	}
 	return false
@@ -579,7 +587,7 @@ func (a *Agent) execute(ctx context.Context, cmd *agentv1.Command) *agentv1.Comm
 	var err error
 	switch act := cmd.Action.(type) {
 	case *agentv1.Command_Install:
-		res.Output, err = a.kafka.Install(ctx, act.Install.GetVersion(), act.Install.GetMirrorUrl())
+		res.Output, err = a.kafka.Install(ctx, act.Install.GetVersion(), act.Install.GetMirrorUrl(), act.Install.GetOwnDirectory())
 	case *agentv1.Command_WriteConfig:
 		var secret map[string]string
 		if secret, err = a.secretProperties(act.WriteConfig.GetSealedProperties()); err == nil {
@@ -607,6 +615,10 @@ func (a *Agent) execute(ctx context.Context, cmd *agentv1.Command) *agentv1.Comm
 	case *agentv1.Command_Status:
 	case *agentv1.Command_Wipe:
 		err = a.kafka.Wipe(act.Wipe.GetConfirm(), a.node.NodeName)
+	case *agentv1.Command_Inspect:
+		res.Inspection, err = a.kafka.Inspect(ctx, act.Inspect, a.node.NodeID)
+	case *agentv1.Command_SwitchUnit:
+		err = a.kafka.SwitchUnit(act.SwitchUnit)
 	default:
 		err = errors.New("unknown command")
 	}

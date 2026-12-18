@@ -28,12 +28,13 @@ env:
   BROKERIUM_DOCKER_PROVIDER: "on"
   BROKERIUM_AGENT_IMAGE: bvaliev/brokerium-agent:lab
   # Every Community scenario runs in one job; the api job fails for a scenario without a job.
-  # TestStrimzi runs in e2e-strimzi.yml and TestAgentVMs against the VM lab (deploy/lab/vm).
+  # TestStrimzi runs in e2e-strimzi.yml, TestAgentVMs and TestAgentVMTakeover against the VM lab
+  # (deploy/lab/vm).
   API_SCENARIOS: TestMultiClusterOverview|TestDataPlane|TestSecureConnections|TestUsersRolesAudit|TestLicenseCommunity|TestControllersDirect|TestAgentCertificateRenewal|TestNodeDeletion
   PROXY_SCENARIOS: TestInsecureAgentBehindProxy
   DOCKER_SCENARIOS: TestScaleOutAndBalance|TestNodeLifecycle|TestMigrateStaticQuorum|TestRollingUpgrade|TestCombinedNodes|TestBoundedKafkaLogs
   ZOOKEEPER_SCENARIOS: TestZooKeeperClusters
-  OTHER_SCENARIOS: TestStrimzi|TestAgentVMs
+  OTHER_SCENARIOS: TestStrimzi|TestAgentVMs|TestAgentVMTakeover
   # The scenarios of the Enterprise build (tags e2e,enterprise); the enterprise job fails for one
   # without a job.
   ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems|TestEnterpriseGroupTools|TestEnterpriseConfiguration|TestEnterpriseJMXExporter|TestEnterpriseSecurity|TestEnterpriseLogDirs
