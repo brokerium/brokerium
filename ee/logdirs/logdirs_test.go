@@ -28,7 +28,9 @@ import (
 
 func TestCheckJBOD(t *testing.T) {
 	t.Parallel()
-	mv := func(level int16) []kafka.Feature { return []kafka.Feature{{Name: "metadata.version", Finalized: level}} }
+	mv := func(level int16) []kafka.Feature {
+		return []kafka.Feature{{Name: "metadata.version", Finalized: level}}
+	}
 	tests := []struct {
 		name     string
 		mode     string
@@ -94,7 +96,7 @@ func TestNewChange(t *testing.T) {
 		{"a current directory", MoveParams{AddDirs: []string{"/data/1"}}, []string{"/data/1"}, agent, nodes.RoleBroker, false, change{},
 			"already has /data/1"},
 		{"a Docker directory the image lacks", MoveParams{AddDirs: []string{"/var/lib/kafka/data-3"}}, []string{"/var/lib/kafka/data"},
-			docker, nodes.RoleBroker, true, change{}, "Docker nodes have the data directories"},
+			docker, nodes.RoleBroker, true, change{}, "the data directories of Docker nodes are"},
 		{"retire an unknown directory", MoveParams{RetireDirs: []string{"/data/9"}}, []string{"/data/1", "/data/2"}, agent, nodes.RoleBroker,
 			false, change{}, "/data/9 is not a log directory of broker 1"},
 		{"retire and empty", MoveParams{RetireDirs: []string{"/data/2"}, EmptyDirs: []string{"/data/2"}}, []string{"/data/1", "/data/2"},

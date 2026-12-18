@@ -100,31 +100,31 @@ func planMoves(dirs map[string]logDir, from, to []string) ([]move, error) {
 	slices.SortFunc(todo, func(a, b replica) int {
 		return cmp.Or(cmp.Compare(b.Size, a.Size), cmp.Compare(a.Topic, b.Topic), cmp.Compare(a.Partition, b.Partition))
 	})
-	room := make([]int64, len(to))
+	room := make(map[string]int64, len(to))
 	free := true
-	for i, d := range to {
+	for _, d := range to {
 		ld, ok := dirs[d]
 		free = free && ok && ld.Usable >= 0
-		room[i] = ld.Usable
+		room[d] = ld.Usable
 	}
 	if !free {
-		for i, d := range to {
-			room[i] = 0
+		for _, d := range to {
+			room[d] = 0
 			for _, r := range dirs[d].Replicas {
-				room[i] -= r.Size
+				room[d] -= r.Size
 			}
 		}
 	}
 	moves := make([]move, 0, len(todo))
 	for _, r := range todo {
-		best := 0
-		for i := range room {
-			if room[i] > room[best] {
-				best = i
+		best := ""
+		for _, d := range to {
+			if best == "" || room[d] > room[best] {
+				best = d
 			}
 		}
 		room[best] -= r.Size
-		moves = append(moves, move{replica: r, Dir: to[best]})
+		moves = append(moves, move{replica: r, Dir: best})
 	}
 	return moves, nil
 }

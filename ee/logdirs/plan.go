@@ -150,7 +150,7 @@ func newChange(params MoveParams, b int32, live []string, reported agentcfg.Host
 		}
 	}
 	if docker && len(c.missing) > 0 {
-		return c, fmt.Errorf("Docker nodes have the data directories %s; %s is not one of them",
+		return c, fmt.Errorf("the data directories of Docker nodes are %s; %s is not one of them",
 			strings.Join(reported.DataDirs, ", "), strings.Join(c.missing, ", "))
 	}
 	for field, dirs := range map[string][]string{"retireDirs": c.retire, "emptyDirs": c.empty} {

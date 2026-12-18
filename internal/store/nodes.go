@@ -47,14 +47,14 @@ type Node struct {
 	Status              json.RawMessage `json:"status"`
 	// HostFacts of the latest status that carried them; null before an agent from 0.5.0
 	// reported them.
-	HostFacts   json.RawMessage   `json:"hostFacts"`
-	Labels      map[string]string `json:"labels"`
+	HostFacts json.RawMessage   `json:"hostFacts"`
+	Labels    map[string]string `json:"labels"`
 	// LogDirs are the data directories in log.dirs when move-log-dirs chose them among those the
 	// agent reports; empty for all of them.
-	LogDirs     []string          `json:"logDirs"`
-	ProviderRef string            `json:"providerRef"`
-	LastSeenAt  *time.Time        `json:"lastSeenAt"`
-	CreatedAt   time.Time         `json:"createdAt"`
+	LogDirs     []string   `json:"logDirs"`
+	ProviderRef string     `json:"providerRef"`
+	LastSeenAt  *time.Time `json:"lastSeenAt"`
+	CreatedAt   time.Time  `json:"createdAt"`
 }
 
 const nodeColumns = `id, name, cluster_id, role, kafka_node_id, hostname, advertised_host, rack, kafka_stop_pending,
