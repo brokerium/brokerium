@@ -40,7 +40,7 @@ confirmed, paused, resumed, cancelled or discarded an operation (`operation.plan
 | --- | --- |
 | Rebalance | Plans moves with the built-in balancer (hard goals: replication factor, racks, capacity, excluded brokers; soft goals: replicas, leaders, data, traffic and per-topic spread), then executes them throttled in batches and elects preferred leaders. Modes: even, replicas only, leaders only. |
 | Move partitions | Your own target replica lists, with the same preview and execution. |
-| Elect preferred leaders | Moves leadership back to the first replica. |
+| Elect preferred leaders | Moves leadership back to the first replica, in every topic or, with Brokerium Enterprise, in one topic from the topic page. |
 | Cordon broker | Excludes a broker from new replicas (KIP-1066, Kafka 4.3+ on every broker). |
 | Drain / decommission broker | Cordons, moves every replica away, then (decommission) stops the node, releases its agent host and unregisters the broker. Kafka 4.3+ on every broker. Refused for [combined nodes](clusters.md#combined-nodes). |
 | Unregister broker | Removes a dead broker's registration. |

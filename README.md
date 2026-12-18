@@ -127,6 +127,8 @@ make dev         # Brokerium server on http://localhost:8080
 - [Clusters and providers](docs/guide/clusters.md): existing clusters, agents, Strimzi,
   Amazon MSK, Confluent Cloud, Aiven
 - [Operations](docs/guide/operations.md): what each operation does and how it stays safe
+- [Consumer groups and broker configs](docs/guide/groups-and-configs.md): offset resets, committed
+  offsets, per-broker and cluster-wide configs
 - [Security](docs/guide/security.md): users, roles, sessions, credentials, the agent channel
 - [Editions and license keys](docs/guide/enterprise.md): Community and Enterprise, adding a
   license key

@@ -348,6 +348,51 @@ paths:
       responses:
         "204": { description: Applied. }
         "400": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/brokers/default/configs:
+    parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+    get:
+      tags: [clusters]
+      summary: Cluster-wide broker configuration
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: viewer. Lists the keys that brokers
+        change without a restart, read from the live broker with the lowest id. Keys with a
+        cluster-wide value (the default broker resource) have the source
+        `DYNAMIC_DEFAULT_BROKER_CONFIG`; the others show the value that `broker` uses without one.
+        Read-only keys are left out. Answers 409 `broker_offline` without a live broker.
+      responses:
+        "200":
+          description: Keys and values; sensitive values are empty.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrokerDefaults" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [clusters]
+      summary: Change cluster-wide broker configs
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: operator. Sets and deletes values of
+        the default broker resource with IncrementalAlterConfigs, which every broker uses unless it
+        has a value of its own. Kafka validates the change first (`validateOnly`); with `dryRun`
+        nothing else happens. Keys that brokers report as read-only answer 400
+        `read_only_config`; keys that Kafka changes only per broker or refuses answer 400
+        `kafka_invalid` with the message of Kafka. Changes are audited as
+        `broker.default-configs`, without the values of sensitive keys.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BrokerDefaultsChange" }
+      responses:
+        "200":
+          description: The validated or applied change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrokerDefaultsResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /api/v1/clusters/{id}/topics:
     post:
@@ -719,6 +764,80 @@ paths:
                         partition: { type: integer, format: int32 }
                         from: { type: integer, format: int64 }
                         to: { type: integer, format: int64 }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/groups/{group}/offsets:
+    parameters:
+      - { $ref: "#/components/parameters/ClusterId" }
+      - { $ref: "#/components/parameters/Group" }
+    delete:
+      tags: [groups]
+      summary: Delete committed offsets
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: operator. Deletes the committed
+        offsets of whole topics or of chosen partitions with Kafka's OffsetDelete; `confirm` must
+        repeat the group id. A topic without partitions covers the partitions the group has
+        committed offsets of. Kafka keeps the offsets of topics that the group is subscribed to:
+        their partitions carry the error GROUP_SUBSCRIBED_TO_TOPIC, and when Kafka deleted nothing
+        because of that the API answers 409 `group_subscribed`. Share groups delete the offsets of
+        whole topics, and only without members. Deletions are audited as `group.delete-offsets`
+        with the deleted offsets.
+      parameters:
+        - { $ref: "#/components/parameters/CSRF" }
+        - name: confirm
+          in: query
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [topics]
+              properties:
+                topics:
+                  type: array
+                  items: { $ref: "#/components/schemas/TopicSelection" }
+      responses:
+        "200":
+          description: The deletion in every chosen partition.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeleteOffsetsResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/groups/{group}/offsets/reset:
+    parameters:
+      - { $ref: "#/components/parameters/ClusterId" }
+      - { $ref: "#/components/parameters/Group" }
+    post:
+      tags: [groups]
+      summary: Reset the offsets of several topics
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: operator. Resets the chosen topics or
+        every topic the group has committed offsets of: to the earliest or the latest offset, the
+        first offset at or after a time, an offset of one partition, a shift by a number of
+        records from the committed offset, or the time a duration ago. New offsets stay between
+        the start and the end of each log. A dry run returns the new offsets and the lag; otherwise
+        the offsets are committed, which Kafka allows only while the group has no members (409
+        `group_active`). Resets are audited as `group.reset-offsets` with the offsets before.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetOffsetsRequest" }
+      responses:
+        "200":
+          description: Planned or committed offsets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResetOffsetsResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
   /api/v1/clusters/{id}/acls:
@@ -1918,6 +2037,109 @@ components:
               error: { type: string, description: Why the deletion failed in this partition. }
         records: { type: integer, format: int64 }
         failed: { type: integer, description: Partitions where the deletion failed. }
+        dryRun: { type: boolean }
+    TopicSelection:
+      type: object
+      required: [topic]
+      properties:
+        topic: { type: string }
+        partitions: { type: array, items: { type: integer, format: int32 }, description: Every partition when empty. }
+    DeleteOffsetsResult:
+      type: object
+      properties:
+        partitions:
+          type: array
+          items:
+            type: object
+            properties:
+              topic: { type: string }
+              partition: { type: integer, format: int32 }
+              offset: { type: integer, format: int64, description: The committed offset before the deletion; -1 without one. }
+              error: { type: string, description: Why Kafka kept the offset of this partition. }
+        deleted: { type: integer }
+        failed: { type: integer }
+        subscribed:
+          type: array
+          items: { type: string }
+          description: Topics whose offsets Kafka kept because the group is subscribed to them.
+    ResetOffsetsRequest:
+      type: object
+      required: [to]
+      description: Exactly one of `topics` and `allTopics`, and the parameter of the strategy.
+      properties:
+        topics:
+          type: array
+          items: { $ref: "#/components/schemas/TopicSelection" }
+        allTopics: { type: boolean, description: Every topic that the group has committed offsets of. }
+        to: { type: string, enum: [earliest, latest, timestamp, offset, shift, duration] }
+        timestamp: { type: integer, format: int64, description: "For timestamp: Unix milliseconds." }
+        offset: { type: integer, format: int64, description: "For offset: the new offset of the only chosen partition." }
+        shift:
+          type: integer
+          format: int64
+          description: "For shift: records forward when positive, back when negative; partitions without a committed offset are skipped."
+        duration: { type: string, description: "For duration: how long ago, in Go syntax such as 90m or 36h.", examples: [1h] }
+        dryRun: { type: boolean }
+    ResetOffsetsResult:
+      type: object
+      properties:
+        offsets:
+          type: array
+          items:
+            type: object
+            properties:
+              topic: { type: string }
+              partition: { type: integer, format: int32 }
+              from: { type: integer, format: int64, description: The committed offset before; -1 without one. }
+              to: { type: integer, format: int64 }
+              start: { type: integer, format: int64, description: Log start offset. }
+              end: { type: integer, format: int64, description: Log end offset. }
+              lagBefore: { type: integer, format: int64 }
+              lagAfter: { type: integer, format: int64 }
+              clamped: { type: boolean, description: The start or the end of the log limited the new offset. }
+              error: { type: string, description: Why the commit failed in this partition. }
+        skipped:
+          type: array
+          items:
+            type: object
+            properties:
+              topic: { type: string }
+              partition: { type: integer, format: int32 }
+              reason: { type: string }
+        lagBefore: { type: integer, format: int64 }
+        lagAfter: { type: integer, format: int64 }
+        failed: { type: integer }
+        dryRun: { type: boolean }
+    BrokerDefaults:
+      type: object
+      properties:
+        broker: { type: integer, format: int32, description: The broker the keys were read from. }
+        configs:
+          type: array
+          items: { $ref: "#/components/schemas/ConfigEntry" }
+    BrokerDefaultsChange:
+      type: object
+      properties:
+        set:
+          type: object
+          additionalProperties: { type: string }
+        delete:
+          type: array
+          items: { type: string }
+        dryRun: { type: boolean, description: Stop after Kafka validated the change. }
+    BrokerDefaultsResult:
+      type: object
+      properties:
+        changes:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              from: { type: [string, "null"], description: "The cluster-wide value before; null without one, empty for sensitive keys." }
+              to: { type: [string, "null"], description: "The cluster-wide value after; null when deleted, empty for sensitive keys." }
+              sensitive: { type: boolean }
+              unknown: { type: boolean, description: The broker does not list the key; Kafka stores it anyway. }
         dryRun: { type: boolean }
     MessageHeader:
       type: object
