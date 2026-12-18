@@ -89,7 +89,7 @@ func TestBootstrapCombinedAgentHosts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			planned, err := (&Manager{}).bootstrapPlan(plannerFor(&store.Cluster{ID: "c1", Name: "prod", Provider: store.ProviderAgent}, nil), f, tt.params, nil)
+			planned, err := (&Manager{}).bootstrapPlan(t.Context(), plannerFor(&store.Cluster{ID: "c1", Name: "prod", Provider: store.ProviderAgent}, nil), f, tt.params, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -143,7 +143,7 @@ func TestBootstrapCombinedWarnings(t *testing.T) {
 	t.Parallel()
 	f := fleetOf(host("n1", "kafka-1"), host("n2", "kafka-2", rack("r1")), host("n3", "kafka-3"))
 	p := plannerFor(&store.Cluster{ID: "c1", Name: "prod", Provider: store.ProviderAgent}, nil)
-	planned, err := (&Manager{}).bootstrapPlan(p, f, bootstrapParams{Nodes: []hostChoice{
+	planned, err := (&Manager{}).bootstrapPlan(t.Context(), p, f, bootstrapParams{Nodes: []hostChoice{
 		{Node: "n1", Role: RoleCombined}, {Node: "n3", Role: RoleController}, {Node: "n2", Role: RoleBroker}}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestBootstrapCombinedWarnings(t *testing.T) {
 			t.Errorf("warnings %v, want %q", planned.Doc.Warnings, want)
 		}
 	}
-	plain, err := (&Manager{}).bootstrapPlan(p, f, bootstrapParams{Nodes: []hostChoice{
+	plain, err := (&Manager{}).bootstrapPlan(t.Context(), p, f, bootstrapParams{Nodes: []hostChoice{
 		{Node: "n1", Role: RoleController}, {Node: "n2", Role: RoleBroker}}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +193,7 @@ func TestBootstrapCombinedDocker(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			p := plannerFor(&store.Cluster{ID: "c1", Name: "lab", Provider: store.ProviderDocker}, nil)
-			planned, err := (&Manager{}).bootstrapPlan(p, fleet{}, tt.params, map[int]bool{21000: true})
+			planned, err := (&Manager{}).bootstrapPlan(t.Context(), p, fleet{}, tt.params, map[int]bool{21000: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -230,7 +230,7 @@ func TestBootstrapCombinedDockerRefusals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		p := plannerFor(&store.Cluster{ID: "c1", Name: "lab", Provider: store.ProviderDocker}, nil)
-		if _, err := (&Manager{}).bootstrapPlan(p, fleet{}, tt.params, nil); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := (&Manager{}).bootstrapPlan(t.Context(), p, fleet{}, tt.params, nil); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%+v: error %v, want %q", tt.params, err, tt.want)
 		}
 	}

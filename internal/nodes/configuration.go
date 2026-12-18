@@ -3,6 +3,7 @@
 package nodes
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -35,6 +36,15 @@ func DefaultHeap(provider, role string) string {
 		return labControllerHeap
 	}
 	return labBrokerHeap
+}
+
+// DefaultHeapSource is where DefaultHeap comes from: SourceLab on Docker clusters, else empty for
+// the heap of kafka-server-start.sh.
+func DefaultHeapSource(provider string) string {
+	if provider == store.ProviderDocker {
+		return SourceLab
+	}
+	return ""
 }
 
 // Sources of the defaults that Brokerium renders.
@@ -89,6 +99,46 @@ func Defaults(c *store.Cluster) map[string]Default {
 		return nil
 	}
 	return defaultsFor(settingsOf(c), c.Provider == store.ProviderDocker, RoleBroker)
+}
+
+// NewClusterDefaults returns the defaults that Brokerium renders for the brokers of a Docker or
+// agent cluster that it creates with this many brokers and combined nodes.
+func NewClusterDefaults(provider string, brokers int) map[string]Default {
+	rf, minISR := replication(brokers)
+	return defaultsFor(Settings{ReplicationFactor: rf, MinISR: minISR}, provider == store.ProviderDocker, RoleBroker)
+}
+
+// replication is the replication factor and the minimum of in-sync replicas of a new cluster with
+// this many brokers: 3 and 2, or less for smaller clusters.
+func replication(brokers int) (rf, minISR int) {
+	rf = min(3, brokers)
+	return rf, min(2, rf)
+}
+
+// Configuration is the Kafka configuration that bootstrap-cluster gives a new cluster: values of
+// broker keys for the whole cluster and for single brokers by node id, and the heap options of
+// brokers and of controllers, empty for the defaults.
+type Configuration struct {
+	Cluster        map[string]string           `json:"cluster,omitempty"`
+	Brokers        map[int32]map[string]string `json:"brokers,omitempty"`
+	BrokerHeap     string                      `json:"brokerHeap,omitempty"`
+	ControllerHeap string                      `json:"controllerHeap,omitempty"`
+}
+
+func (c Configuration) empty() bool {
+	return len(c.Cluster) == 0 && len(c.Brokers) == 0 && c.BrokerHeap == "" && c.ControllerHeap == ""
+}
+
+// NewClusterChecker checks what the Enterprise feature configuration adds to bootstrap-cluster: the
+// Kafka configuration that a new cluster starts with and a cluster id of the operator's choice.
+// Without a checker, bootstrap-cluster refuses both.
+type NewClusterChecker interface {
+	// CheckKafkaClusterID checks the Kafka cluster id that the cluster clusterID is created with.
+	CheckKafkaClusterID(ctx context.Context, clusterID, kafkaClusterID string) error
+	// CheckConfiguration checks the configuration of the new cluster c, whose settings hold its
+	// Kafka version and replication, with the node ids of its brokers and combined nodes. It returns
+	// the configuration in the form that is stored.
+	CheckConfiguration(c *store.Cluster, brokers []int32, cfg Configuration) (Configuration, error)
 }
 
 // Heaps returns the heap options of the brokers (and combined nodes) and of the controllers of a
