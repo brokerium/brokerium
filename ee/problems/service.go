@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -64,7 +65,9 @@ type Service struct {
 	pending map[string]*cluster.View
 	// written holds, by cluster and fingerprint, when the last-seen time was written.
 	written map[string]map[string]time.Time
-	wake    chan struct{}
+	// hosts holds the consecutive host facts of the last hour of every agent node, by node id.
+	hosts map[string][]HostSample
+	wake  chan struct{}
 }
 
 // evaluation is the result of the rules for the view of a cluster updated at viewAt.
@@ -80,7 +83,8 @@ func New(st *store.Store, clusters *cluster.Service, log *slog.Logger) *Service 
 
 func newService(st stateStore, clusters clusterViews, log *slog.Logger) *Service {
 	return &Service{store: st, clusters: clusters, log: log, now: time.Now, latest: map[string]evaluation{},
-		pending: map[string]*cluster.View{}, written: map[string]map[string]time.Time{}, wake: make(chan struct{}, 1)}
+		pending: map[string]*cluster.View{}, written: map[string]map[string]time.Time{}, hosts: map[string][]HostSample{},
+		wake: make(chan struct{}, 1)}
 }
 
 // Start subscribes to the refreshes of the clusters, records their findings in the background
@@ -150,13 +154,39 @@ func (s *Service) findings(ctx context.Context, v *cluster.View) ([]Finding, err
 	if err != nil {
 		return nil, fmt.Errorf("listing the nodes: %w", err)
 	}
-	findings := Evaluate(&Input{View: v, BrokerConfigs: v.BrokerConfigs(), Nodes: nodes, Now: s.now()})
+	findings := Evaluate(&Input{View: v, BrokerConfigs: v.BrokerConfigs(), Nodes: nodes, HostSamples: s.sampleHosts(nodes), Now: s.now()})
 	s.mu.Lock()
 	if cur, ok := s.latest[id]; !ok || !cur.viewAt.After(v.UpdatedAt) {
 		s.latest[id] = evaluation{viewAt: v.UpdatedAt, findings: findings}
 	}
 	s.mu.Unlock()
 	return findings, nil
+}
+
+// sampleHosts keeps the host facts of nodes that their agents read again, those of the last
+// logGrowthWindow, and returns the samples of these nodes.
+func (s *Service) sampleHosts(nodes []*store.Node) map[string][]HostSample {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string][]HostSample, len(nodes))
+	for _, n := range nodes {
+		f, ok := parseFacts(n.HostFacts)
+		if !ok {
+			continue
+		}
+		latest := HostSample{At: time.UnixMilli(f.CollectedMs), LogDirBytes: f.LogDirBytes, LogDirFiles: f.LogDirFiles}
+		h := s.hosts[n.ID]
+		if len(h) == 0 || latest.At.After(h[len(h)-1].At) {
+			h = append(h, latest)
+		}
+		from := h[len(h)-1].At.Add(-logGrowthWindow)
+		for len(h) > 1 && h[0].At.Before(from) {
+			h = h[1:]
+		}
+		s.hosts[n.ID] = h
+		out[n.ID] = slices.Clone(h)
+	}
+	return out
 }
 
 // record writes when findings were seen: new findings at once, the others at most every
@@ -211,6 +241,11 @@ func (s *Service) forget(ctx context.Context) {
 	for id := range s.written {
 		if !keep[id] {
 			delete(s.written, id)
+		}
+	}
+	for id, h := range s.hosts {
+		if s.now().Sub(h[len(h)-1].At) > 2*logGrowthWindow {
+			delete(s.hosts, id)
 		}
 	}
 }
