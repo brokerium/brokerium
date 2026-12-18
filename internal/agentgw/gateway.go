@@ -25,6 +25,8 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/brokerium/brokerium/internal/agentcaps"
+	"github.com/brokerium/brokerium/internal/agentseal"
 	"github.com/brokerium/brokerium/internal/auth"
 	"github.com/brokerium/brokerium/internal/secrets"
 	"github.com/brokerium/brokerium/internal/store"
@@ -361,6 +363,10 @@ func (g *Gateway) stopReleased(n *store.Node) {
 func (g *Gateway) handle(ctx context.Context, s *session, in *agentv1.AgentMessage) {
 	switch body := in.Body.(type) {
 	case *agentv1.AgentMessage_Hello:
+		version, capabilities, key := HelloRecord(body.Hello)
+		if err := g.Store.UpdateNodeHello(context.WithoutCancel(ctx), s.nodeID, version, capabilities, key); err != nil {
+			g.Log.Warn("saving the agent hello", "node", s.nodeID, "error", err)
+		}
 		g.saveStatus(ctx, s.nodeID, body.Hello.GetStatus())
 	case *agentv1.AgentMessage_Status:
 		g.saveStatus(ctx, s.nodeID, body.Status)
@@ -378,7 +384,24 @@ func (g *Gateway) handle(ctx context.Context, s *session, in *agentv1.AgentMessa
 	}
 }
 
+// HelloRecord returns what the server keeps from the hello of an agent: its version, the
+// capabilities this server knows and its seal key. Agents before 0.5.0 announce no capabilities
+// and no key; capabilities of later agents count once the server knows them.
+func HelloRecord(h *agentv1.Hello) (version string, capabilities []string, sealKey []byte) {
+	capabilities = []string{}
+	for _, c := range h.GetCapabilities() {
+		if agentcaps.Since(c) != "" && !slices.Contains(capabilities, c) {
+			capabilities = append(capabilities, c)
+		}
+	}
+	if k := h.GetSealPublicKey(); len(k) == agentseal.KeySize {
+		sealKey = k
+	}
+	return h.GetAgentVersion(), capabilities, sealKey
+}
+
 // StatusJSON renders a node status with plain JSON numbers (protojson encodes int64 as strings).
+// The host facts are kept apart, by HostFactsJSON.
 func StatusJSON(st *agentv1.NodeStatus) json.RawMessage {
 	m := map[string]any{
 		"running": st.GetRunning(), "activeVersion": st.GetActiveVersion(), "installedVersions": st.GetInstalledVersions(),
@@ -398,8 +421,50 @@ func StatusJSON(st *agentv1.NodeStatus) json.RawMessage {
 		}
 		m["foreignKafka"] = foreign
 	}
+	if p := st.GetPaths(); p != nil {
+		m["paths"] = map[string]any{"dataDirs": nonNil(p.GetDataDirs()), "metadataDir": p.GetMetadataDir(), "logDir": p.GetLogDir(),
+			"kafkaDir": p.GetKafkaDir(), "managedDir": p.GetManagedDir(), "artifactsDir": p.GetArtifactsDir()}
+		dirs := make([]map[string]any, 0, len(st.GetDirectories()))
+		for _, d := range st.GetDirectories() {
+			dirs = append(dirs, map[string]any{"path": d.GetPath(), "usedBytes": d.GetUsedBytes(), "freeBytes": d.GetFreeBytes(),
+				"totalBytes": d.GetTotalBytes()})
+		}
+		m["directories"] = dirs
+		artifacts := make([]map[string]any, 0, len(st.GetArtifacts()))
+		for _, a := range st.GetArtifacts() {
+			artifacts = append(artifacts, map[string]any{"kind": a.GetKind(), "version": a.GetVersion(), "path": a.GetPath(),
+				"sha256": a.GetSha256()})
+		}
+		m["artifacts"] = artifacts
+	}
+	if l := st.GetLogging(); l != nil {
+		m["logging"] = map[string]any{"maxAgeDays": l.GetMaxAgeDays(), "maxFiles": l.GetMaxFiles()}
+	}
 	raw, _ := json.Marshal(m)
 	return raw
+}
+
+// HostFactsJSON renders the host facts of a status, nil when it carries none.
+func HostFactsJSON(f *agentv1.HostFacts) json.RawMessage {
+	if f == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"collectedMs": f.GetCollectedMs(), "os": f.GetOs(), "kernel": f.GetKernel(), "memoryBytes": f.GetMemoryBytes(),
+		"swapBytes": f.GetSwapBytes(), "transparentHugepages": f.GetTransparentHugepages(), "netCoreRmemMax": f.GetNetCoreRmemMax(),
+		"netCoreWmemMax": f.GetNetCoreWmemMax(), "vmMaxMapCount": f.GetVmMaxMapCount(), "vmSwappiness": f.GetVmSwappiness(),
+		"kafkaOpenFilesLimit": f.GetKafkaOpenFilesLimit(), "kafkaProcessesLimit": f.GetKafkaProcessesLimit(),
+		"kafkaUnitEnabled": f.GetKafkaUnitEnabled(), "kafkaJars": nonNil(f.GetKafkaJars()), "logDirBytes": f.GetLogDirBytes(),
+		"logDirFiles": f.GetLogDirFiles(),
+	})
+	return raw
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func processJSON(p *agentv1.KafkaProcess) map[string]any {
@@ -413,7 +478,7 @@ func (g *Gateway) saveStatus(ctx context.Context, nodeID string, st *agentv1.Nod
 	}
 	raw := StatusJSON(st)
 	ctx = context.WithoutCancel(ctx)
-	if err := g.Store.UpdateNodeStatus(ctx, nodeID, raw); err != nil {
+	if err := g.Store.UpdateNodeStatus(ctx, nodeID, raw, HostFactsJSON(st.GetHostFacts())); err != nil {
 		g.Log.Warn("saving node status", "node", nodeID, "error", err)
 	}
 	g.adopt(ctx, nodeID, st)

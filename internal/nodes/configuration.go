@@ -98,10 +98,14 @@ func Heaps(c *store.Cluster) (broker, controller string) {
 	return s.BrokerHeap, s.ControllerHeap
 }
 
-// DataDir is the Kafka data directory of a node of a cluster that Brokerium runs: the one its agent
-// reports, else the one of Docker nodes.
+// DataDir is the log.dirs of a node of a cluster that Brokerium runs: the data directories its
+// agent reports, else the one of Docker nodes.
 func DataDir(c *store.Cluster, n *store.Node) (string, error) {
-	return dataDirOf(c.Provider == store.ProviderDocker, n)
+	dirs, err := dirsOf(c.Provider == store.ProviderDocker, n)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(dirs.data, ","), nil
 }
 
 // owned are the keys Brokerium derives from other models or that its operations manage, with the

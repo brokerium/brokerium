@@ -200,6 +200,11 @@ func deleteMTLSNode(t *testing.T, c *client, gateway string) {
 	stream := connect()
 	node := waitConnected(t, c, name)
 	t.Cleanup(func() { removeAfterFailure(t, c, node.ID) })
+	// An agent before 0.5.0 announces no capabilities and no seal key, and works as before.
+	if node.AgentVersion != "e2e" || len(node.Capabilities) != 0 || node.Capabilities == nil || node.SealPublicKey != nil || node.HostFacts != nil {
+		t.Errorf("an agent without capabilities is listed with version %q, capabilities %v, seal key %v, host facts %v",
+			node.AgentVersion, node.Capabilities, node.SealPublicKey, node.HostFacts)
+	}
 
 	deleteConnected(t, c, node)
 	if err := ended(t, stream.Recv); status.Code(err) != codes.NotFound {

@@ -53,7 +53,7 @@ func newUnitKafka(t *testing.T, root bool) (*Kafka, *commands) {
 	cmds := &commands{}
 	k.root, k.run, k.systemctl = root, cmds.run, "/usr/bin/systemctl"
 	k.unitFile, k.proc = filepath.Join(t.TempDir(), kafkaUnit), fstest.MapFS{}
-	k.javaOnce.Do(func() {})
+	k.javaAt = time.Now().Add(time.Hour)
 	for _, v := range []string{"4.3.1", "4.4.0"} {
 		k.state.Installed[v] = filepath.Join(cfg.KafkaDir, v)
 	}
@@ -65,17 +65,45 @@ func sudo(action string) string {
 	return "sudo -n /usr/bin/systemctl " + action + " " + kafkaUnit
 }
 
+var isEnabled = "/usr/bin/systemctl is-enabled " + kafkaUnit
+
+// autostart answers systemctl is-enabled, enable and disable of the Kafka unit like systemd, as
+// root or through sudo, starting from enabled. Other commands succeed without output.
+func autostart(enabled bool) func(string, []string) ([]byte, error) {
+	var mu sync.Mutex
+	return func(_ string, args []string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(args) > 1 && args[0] == "-n" {
+			args = args[2:]
+		}
+		switch args[0] {
+		case "is-enabled":
+			if enabled {
+				return []byte("enabled\n"), nil
+			}
+			return []byte("disabled\n"), errors.New("exit status 1")
+		case "enable":
+			enabled = true
+		case "disable":
+			enabled = false
+		}
+		return nil, nil
+	}
+}
+
 func TestStartWithoutRoot(t *testing.T) {
 	t.Parallel()
 	k, cmds := newUnitKafka(t, false)
+	cmds.reply = autostart(false)
 	steps := []struct {
 		name, version, release string
 		calls                  []string
 	}{
-		{"first start links the release", "", "4.3.1", []string{sudo("stop"), sudo("start")}},
-		{"same release restarts", "", "4.3.1", []string{sudo("restart")}},
-		{"upgrade moves the link while Kafka is stopped", "4.4.0", "4.4.0", []string{sudo("stop"), sudo("start")}},
-		{"same release by name restarts", "4.4.0", "4.4.0", []string{sudo("restart")}},
+		{"first start links the release and enables the unit", "", "4.3.1", []string{sudo("stop"), sudo("start"), isEnabled, sudo("enable")}},
+		{"same release restarts", "", "4.3.1", []string{sudo("restart"), isEnabled}},
+		{"upgrade moves the link while Kafka is stopped", "4.4.0", "4.4.0", []string{sudo("stop"), sudo("start"), isEnabled}},
+		{"same release by name restarts", "4.4.0", "4.4.0", []string{sudo("restart"), isEnabled}},
 	}
 	for _, s := range steps {
 		if err := k.Start(s.version); err != nil {
@@ -89,7 +117,7 @@ func TestStartWithoutRoot(t *testing.T) {
 		}
 	}
 	env, err := os.ReadFile(k.kafkaEnvPath())
-	if err != nil || !strings.HasSuffix(string(env), "\nKAFKA_HEAP_OPTS=-Xmx512m -Xms512m\n") {
+	if err != nil || !strings.HasSuffix(string(env), "\nKAFKA_HEAP_OPTS=-Xmx512m -Xms512m\nLOG_DIR="+k.logDir()+"\n") {
 		t.Errorf("kafka.env = %q (%v)", env, err)
 	}
 	if _, err := os.Stat(k.unitFile); !os.IsNotExist(err) {
@@ -104,10 +132,12 @@ func TestStartWithoutRoot(t *testing.T) {
 func TestStopStatusAndWipeWithoutRoot(t *testing.T) {
 	t.Parallel()
 	k, cmds := newUnitKafka(t, false)
+	cmds.reply = autostart(true)
 	if err := k.Stop(time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := cmds.take(), []string{sudo("stop")}; !slices.Equal(got, want) {
+	// The unit is disabled before Kafka stops, so a reboot does not start it.
+	if got, want := cmds.take(), []string{isEnabled, sudo("disable"), sudo("stop")}; !slices.Equal(got, want) {
 		t.Errorf("Stop ran %q, want %q", got, want)
 	}
 	cmds.reply = func(_ string, args []string) ([]byte, error) {
@@ -151,7 +181,7 @@ func TestStopStatusAndWipeWithoutRoot(t *testing.T) {
 	if err := k.Wipe("vm-b101", "vm-b101"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := cmds.take(), []string{sudo("stop")}; !slices.Equal(got, want) {
+	if got, want := cmds.take(), []string{isEnabled, sudo("stop")}; !slices.Equal(got, want) {
 		t.Errorf("Wipe ran %q, want %q", got, want)
 	}
 	if entries, _ := os.ReadDir(k.cfg.KafkaDataDir); len(entries) != 0 {
@@ -245,12 +275,14 @@ func TestSudoErrors(t *testing.T) {
 func TestStartAndFormatAsRoot(t *testing.T) {
 	t.Parallel()
 	k, cmds := newUnitKafka(t, true)
+	cmds.reply = autostart(false)
 	if err := k.Start(""); err != nil {
 		t.Fatal(err)
 	}
 	home := k.state.Installed["4.3.1"]
 	logDir := filepath.Join(k.cfg.DataDir, "logs")
-	want := []string{"chown -R kafka " + logDir, "/usr/bin/systemctl daemon-reload", "/usr/bin/systemctl restart " + kafkaUnit}
+	want := []string{"chown -R kafka " + logDir, "/usr/bin/systemctl daemon-reload", "/usr/bin/systemctl restart " + kafkaUnit,
+		isEnabled, "/usr/bin/systemctl enable " + kafkaUnit}
 	if got := cmds.take(); !slices.Equal(got, want) {
 		t.Errorf("Start ran %q, want %q", got, want)
 	}
@@ -258,8 +290,9 @@ func TestStartAndFormatAsRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"User=kafka", "Environment=KAFKA_HEAP_OPTS=-Xmx512m -Xms512m", "Environment=LOG_DIR=" + logDir, "SuccessExitStatus=143",
-		"ExecStart=" + filepath.Join(home, "bin", "kafka-server-start.sh") + " " + k.configPath()} {
+	// Environment= splits values at spaces unless they are quoted.
+	for _, line := range []string{"User=kafka", `Environment="KAFKA_HEAP_OPTS=-Xmx512m -Xms512m"`, `Environment="LOG_DIR=` + logDir + `"`,
+		"SuccessExitStatus=143", "ExecStart=" + filepath.Join(home, "bin", "kafka-server-start.sh") + " " + k.configPath()} {
 		if !strings.Contains(string(unit), "\n"+line+"\n") {
 			t.Errorf("unit lacks %q:\n%s", line, unit)
 		}
@@ -332,10 +365,10 @@ func TestResumeUnderSystemd(t *testing.T) {
 		want               func(k *Kafka) []string
 	}{
 		{"host reboot without root", false, true, false, true, true,
-			func(*Kafka) []string { return []string{isActive, sudo("restart")} }},
+			func(*Kafka) []string { return []string{isActive, sudo("restart"), isEnabled, sudo("enable")} }},
 		{"host reboot as root", true, true, false, true, false, func(k *Kafka) []string {
 			return []string{isActive, "chown -R kafka " + filepath.Join(k.cfg.DataDir, "logs"),
-				"/usr/bin/systemctl daemon-reload", "/usr/bin/systemctl restart " + kafkaUnit}
+				"/usr/bin/systemctl daemon-reload", "/usr/bin/systemctl restart " + kafkaUnit, isEnabled, "/usr/bin/systemctl enable " + kafkaUnit}
 		}},
 		{"agent restart keeps the running unit", false, true, true, true, true,
 			func(*Kafka) []string { return []string{isActive} }},
@@ -377,7 +410,7 @@ func TestWriteKafkaEnvRejectsUnsafeHeap(t *testing.T) {
 	t.Parallel()
 	k, _ := newUnitKafka(t, false)
 	k.state.HeapOpts = "-Xmx1g\nLD_PRELOAD=/tmp/x.so"
-	if err := k.writeKafkaEnv(); err == nil {
+	if err := k.writeKafkaEnv("4.3.1"); err == nil {
 		t.Fatal("unsafe heap options were accepted")
 	}
 	if _, err := os.Stat(k.kafkaEnvPath()); !os.IsNotExist(err) {

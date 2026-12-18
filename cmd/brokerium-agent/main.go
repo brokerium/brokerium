@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/brokerium/brokerium/internal/agent"
+	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/agenthost"
 	"github.com/brokerium/brokerium/internal/version"
 )
@@ -73,6 +74,18 @@ func flags() (*flag.FlagSet, *agent.Config) {
 	fs.StringVar(&cfg.KafkaDir, "kafka-dir", env("BROKERIUM_AGENT_KAFKA_DIR", agenthost.KafkaDir), "where Kafka releases are installed")
 	fs.StringVar(&cfg.KafkaDataDir, "kafka-data-dir", env("BROKERIUM_AGENT_KAFKA_DATA_DIR", agenthost.DataDir),
 		"Kafka data directory; the server configures it as log.dirs")
+	fs.Func("kafka-data-dirs", "comma-separated Kafka data directories for JBOD, replacing --kafka-data-dir "+
+		"(BROKERIUM_AGENT_KAFKA_DATA_DIRS)", func(s string) error {
+		cfg.KafkaDataDirs = agentcfg.ParseDirs(s)
+		return nil
+	})
+	cfg.KafkaDataDirs = agentcfg.ParseDirs(os.Getenv("BROKERIUM_AGENT_KAFKA_DATA_DIRS"))
+	fs.StringVar(&cfg.KafkaMetadataDir, "kafka-metadata-dir", env("BROKERIUM_AGENT_KAFKA_METADATA_DIR", ""),
+		"Kafka metadata directory (metadata.log.dir); empty keeps the metadata log in the first data directory")
+	fs.StringVar(&cfg.KafkaLogDir, "kafka-log-dir", env("BROKERIUM_AGENT_KAFKA_LOG_DIR", ""),
+		"directory of the Kafka logs (LOG_DIR); default logs in the agent state directory")
+	fs.StringVar(&cfg.ArtifactsDir, "artifacts-dir", env("BROKERIUM_AGENT_ARTIFACTS_DIR", agenthost.ArtifactsDir),
+		"where artifacts such as the JMX exporter are installed")
 	fs.StringVar(&cfg.Preinstalled, "preinstalled", env("BROKERIUM_AGENT_PREINSTALLED", ""), "existing Kafka installation to adopt")
 	fs.StringVar(&cfg.Process, "process", env("BROKERIUM_AGENT_PROCESS", "child"), "process manager: child or systemd")
 	fs.StringVar(&cfg.KafkaConfig, "kafka-config", env("BROKERIUM_AGENT_KAFKA_CONFIG", ""),

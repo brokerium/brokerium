@@ -3381,7 +3381,27 @@ components:
             node whose advertised host is neither a DNS name nor an IP address cannot be chosen
             for a cluster.
         rack: { type: string, description: "Default broker.rack when the node joins a cluster; empty for none." }
-        agentVersion: { type: string }
+        agentVersion: { type: string, description: The version the agent announced when it last connected. }
+        capabilities:
+          type: array
+          items: { type: string, enum: [sealed-files, artifacts, autostart, host-facts, paths, logging] }
+          description: >-
+            What the agent supports beyond the commands of agents before 0.5.0, announced when it
+            connects; empty for older agents. Features that need a capability the agent lacks are
+            refused with the agent version they need. autostart is announced by agents that run
+            Kafka as a systemd unit. Capabilities of later agents that this server does not know
+            are left out.
+        sealPublicKey:
+          type: [string, "null"]
+          format: byte
+          description: >-
+            X25519 public key (base64) that secrets for the node are sealed for; the agent keeps
+            it across restarts and enrollments. Null for agents before 0.5.0.
+        hostFacts:
+          oneOf:
+            - { $ref: "#/components/schemas/HostFacts" }
+            - { type: "null" }
+          description: The host facts the agent reported last; null for agents before 0.5.0.
         transport:
           type: string
           enum: [mtls, insecure]
@@ -3415,25 +3435,43 @@ components:
         installedVersions: { type: [array, "null"], items: { type: string } }
         meta:
           type: object
-          description: meta.properties of the data directory.
+          description: meta.properties of the metadata directory, else of the first data directory.
           properties:
             clusterId: { type: string }
             nodeId: { type: integer }
             directoryId: { type: string }
             formatted: { type: boolean }
-        dataBytes: { type: integer, format: int64 }
-        diskFreeBytes: { type: integer, format: int64 }
         hostname: { type: string }
         pid: { type: integer, format: int64, description: "Process of the agent's Kafka: its child, or the main process of its systemd unit; 0 when none runs." }
         lastExit: { type: string }
         processRoles: { type: string }
         javaVersion: { type: string }
         adopted: { type: boolean }
+        dataBytes: { type: integer, format: int64, description: Size of the files in the data directories and the metadata directory. }
+        diskFreeBytes: { type: integer, format: int64, description: Free space of the fullest of these directories. }
         kafkaDataDir:
           type: string
           description: >-
-            Kafka data directory of the node, which Brokerium configures as `log.dirs`. Agents
-            before 0.3.2 do not report it; their nodes get `/var/lib/kafka/data`.
+            First Kafka data directory of the node. Agents before 0.3.2 do not report it; their
+            nodes get `/var/lib/kafka/data` as `log.dirs`.
+        paths:
+          allOf: [{ $ref: "#/components/schemas/NodePaths" }]
+          description: >-
+            Directories of the node; Brokerium configures `log.dirs`, `metadata.log.dir` and
+            `LOG_DIR` from them. Agents before 0.5.0 do not report them.
+        directories:
+          type: array
+          items: { $ref: "#/components/schemas/DirectoryUsage" }
+          description: Disk use of every data directory and of the metadata directory; agents from 0.5.0.
+        artifacts:
+          type: array
+          items: { $ref: "#/components/schemas/InstalledArtifact" }
+          description: Artifacts the agent installed, such as the JMX exporter; agents from 0.5.0.
+        logging:
+          allOf: [{ $ref: "#/components/schemas/KafkaLogging" }]
+          description: >-
+            Limits of the Kafka log files the agent applies. Absent on adopted nodes and with
+            agents before 0.5.0, whose Kafka keeps the logging configuration of its release.
         kafkaProcess:
           allOf: [{ $ref: "#/components/schemas/KafkaProcess" }]
           description: >-
@@ -3458,6 +3496,73 @@ components:
             jar; empty when the classpath names neither.
         mixedVersions: { type: boolean, description: The classpath holds jars of several Kafka versions. }
         user: { type: string, description: "Account that runs the process, or its uid." }
+    NodePaths:
+      type: object
+      description: >-
+        Directories an agent works with: those of the install script (BROKERIUM_AGENT_KAFKA_DATA_DIRS
+        and the other variables), or those of the server.properties of an adopted node.
+      properties:
+        dataDirs: { type: array, items: { type: string }, description: "log.dirs: one directory, or several for JBOD." }
+        metadataDir: { type: string, description: "metadata.log.dir; empty when the metadata log lives in the first data directory." }
+        logDir: { type: string, description: "LOG_DIR: the application logs of Kafka." }
+        kafkaDir: { type: string, description: The Kafka releases the agent installs. }
+        managedDir: { type: string, description: "Files the agent writes for Kafka, readable for the kafka group." }
+        artifactsDir: { type: string, description: Artifacts the agent installs. }
+    DirectoryUsage:
+      type: object
+      properties:
+        path: { type: string }
+        usedBytes: { type: integer, format: int64, description: Size of the files below the directory. }
+        freeBytes: { type: integer, format: int64, description: Free space of its file system. }
+        totalBytes: { type: integer, format: int64, description: Size of its file system. }
+    InstalledArtifact:
+      type: object
+      properties:
+        kind: { type: string, enum: [jmx-exporter] }
+        version: { type: string }
+        path: { type: string }
+        sha256: { type: string }
+    KafkaLogging:
+      type: object
+      description: >-
+        Bounded Kafka log files: rolled files of server.log, controller.log, state-change.log,
+        kafka-request.log, log-cleaner.log and kafka-authorizer.log older than maxAgeDays or beyond
+        the newest maxFiles of each log are deleted.
+      properties:
+        maxAgeDays: { type: integer }
+        maxFiles: { type: integer }
+    HostFacts:
+      type: object
+      description: >-
+        Facts about the host of an agent from 0.5.0, read when it connects and every five
+        minutes. Numbers that the agent cannot read are -1.
+      properties:
+        collectedMs: { type: integer, format: int64, description: "When the agent read them, in Unix milliseconds." }
+        os: { type: string, description: PRETTY_NAME of /etc/os-release. }
+        kernel: { type: string }
+        memoryBytes: { type: integer, format: int64 }
+        swapBytes: { type: integer, format: int64 }
+        transparentHugepages: { type: string, description: "Mode of transparent huge pages: always, madvise or never." }
+        netCoreRmemMax: { type: integer, format: int64 }
+        netCoreWmemMax: { type: integer, format: int64 }
+        vmMaxMapCount: { type: integer, format: int64 }
+        vmSwappiness: { type: integer, format: int64 }
+        kafkaOpenFilesLimit:
+          type: integer
+          format: int64
+          description: Soft limit of open files of the Kafka process; -1 for unlimited, 0 when no Kafka process runs.
+        kafkaProcessesLimit: { type: integer, format: int64, description: "Soft limit of processes of the Kafka process, as above." }
+        kafkaUnitEnabled:
+          type: string
+          description: >-
+            systemctl is-enabled of brokerium-kafka.service, such as enabled or disabled: the unit
+            is enabled while the node runs. Empty when Kafka is not a systemd unit.
+        kafkaJars:
+          type: array
+          items: { type: string }
+          description: Jars whose names start with kafka in libs of the Kafka installation that runs.
+        logDirBytes: { type: integer, format: int64, description: Size of the files in the Kafka log directory. }
+        logDirFiles: { type: integer, format: int64, description: Number of files in the Kafka log directory. }
 
     KafkaReleases:
       type: object

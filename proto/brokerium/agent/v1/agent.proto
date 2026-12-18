@@ -128,6 +128,13 @@ message SignedMessage {
 message Hello {
   string agent_version = 1;
   NodeStatus status = 2;
+  // What the agent supports beyond the commands of agents before 0.5.0 (ADR 0027): sealed-files,
+  // artifacts, autostart, host-facts, paths and logging. Agents before 0.5.0 send none, and the
+  // server refuses features that need a capability the agent lacks.
+  repeated string capabilities = 3;
+  // X25519 public key (32 bytes) of the agent for sealed payloads. The agent creates the key pair
+  // once and keeps it across restarts and enrollments; agents before 0.5.0 send none.
+  bytes seal_public_key = 4;
 }
 
 message ServerMessage {
@@ -162,6 +169,11 @@ message Command {
     StopKafka stop = 14;
     GetStatus status = 15;
     WipeData wipe = 16;
+    // Agents with the capability sealed-files.
+    WriteFiles write_files = 17;
+    // Agents with the capability artifacts.
+    InstallArtifact install_artifact = 18;
+    RemoveArtifacts remove_artifacts = 19;
   }
 }
 
@@ -172,10 +184,68 @@ message InstallKafka {
   string mirror_url = 2;
 }
 
-// WriteConfig replaces server.properties and JVM settings of the node.
+// WriteConfig replaces server.properties and JVM settings of the node. Agents before 0.5.0 ignore
+// the fields from kafka_opts on.
 message WriteConfig {
   map<string, string> properties = 1;
   string heap_opts = 2;
+  // KAFKA_OPTS of Kafka: empty, or the javaagent of an installed artifact with a managed file as
+  // its configuration, "-javaagent:<jar>=<host>:<port>:<file>". Capability artifacts.
+  string kafka_opts = 3;
+  // Bounded log files: the agent writes the logging configuration of the Kafka line it starts,
+  // which deletes rolled files beyond these limits. Unset keeps the logging configuration of the
+  // Kafka release. Capability logging.
+  KafkaLogging logging = 4;
+  // LOG_DIR of Kafka, the log directory the agent reports; empty for that directory. Capability
+  // paths.
+  string log_dir = 5;
+}
+
+// KafkaLogging limits the rolled files of every Kafka log (server.log, controller.log,
+// state-change.log, kafka-request.log, log-cleaner.log, kafka-authorizer.log).
+message KafkaLogging {
+  // Rolled files older than this are deleted.
+  int32 max_age_days = 1;
+  // Only this many rolled files of each log are kept.
+  int32 max_files = 2;
+}
+
+// WriteFiles writes files below the managed directory of the agent for Kafka, atomically with mode
+// 0640 and the group kafka, and removes files no longer wanted.
+message WriteFiles {
+  repeated ManagedFile files = 1;
+  // Names of files to delete; files that do not exist are skipped.
+  repeated string remove = 2;
+}
+
+message ManagedFile {
+  // Name below the managed directory: parts of letters, digits, '.', '_' and '-' separated by
+  // '/', none of them starting with '.'.
+  string name = 1;
+  oneof content {
+    bytes plain = 2;
+    // HPKE ciphertext of the content for the seal key of the agent and its node (agentseal).
+    bytes sealed = 3;
+  }
+}
+
+// InstallArtifact downloads a file for Kafka into the artifacts directory of the agent and checks
+// its SHA-256. Older versions stay until RemoveArtifacts.
+message InstallArtifact {
+  // Kind of artifact: jmx-exporter, the Prometheus JMX exporter javaagent.
+  string kind = 1;
+  string version = 2;
+  // Download URLs, tried in order: the mirror of the server first, then the official source.
+  repeated string urls = 3;
+  // Lowercase hex SHA-256 of the file.
+  string sha256 = 4;
+}
+
+// RemoveArtifacts deletes the installed versions of a kind except the ones to keep and the one
+// that KAFKA_OPTS uses.
+message RemoveArtifacts {
+  string kind = 1;
+  repeated string keep_versions = 2;
 }
 
 enum FormatMode {
@@ -196,18 +266,22 @@ message FormatStorage {
 }
 
 // StartKafka starts the Kafka process with the given installed version (or the active one).
+// Agents with the capability autostart then enable the Kafka unit, so Kafka starts with the host.
 message StartKafka {
   string version = 1;
 }
 
-// StopKafka stops Kafka gracefully (controlled shutdown), killing it after the timeout.
+// StopKafka stops Kafka gracefully (controlled shutdown), killing it after the timeout. Agents
+// with the capability autostart disable the Kafka unit first, so Kafka stays stopped after a
+// reboot.
 message StopKafka {
   int32 timeout_seconds = 1;
 }
 
 message GetStatus {}
 
-// WipeData deletes the Kafka data directory. confirm must equal the node name.
+// WipeData deletes the contents of the Kafka data directories and of the metadata directory.
+// confirm must equal the node name.
 message WipeData {
   string confirm = 1;
 }
@@ -242,8 +316,8 @@ message NodeStatus {
   string java_version = 11;
   // The node runs with an operator-owned configuration (agent --kafka-config).
   bool adopted = 12;
-  // Kafka data directory of the node: the agent setting, or the first log.dirs entry of an
-  // adopted node. The server renders it as log.dirs.
+  // First Kafka data directory of the node: the agent setting, or the first log.dirs entry of an
+  // adopted node. Servers before 0.5.0 render it as log.dirs.
   string kafka_data_dir = 13;
   // The Kafka process the agent runs: its child or the main process of its unit, or a Kafka JVM
   // below it. Empty (pid 0) when none runs; agents before 0.3.2 do not set it.
@@ -251,6 +325,84 @@ message NodeStatus {
   // Kafka processes on the host that the agent does not run, for example under the operator's
   // own unit of an adopted node.
   repeated KafkaProcess foreign_kafka = 15;
+  // Directories of the node; agents before 0.5.0 report only kafka_data_dir.
+  NodePaths paths = 16;
+  // Disk use of every data directory and of the metadata directory.
+  repeated DirectoryUsage directories = 17;
+  // Facts about the host, in the hello and in the first report after the agent read them again:
+  // every five minutes and after Kafka was installed, started, stopped or wiped. Other reports
+  // leave them out.
+  HostFacts host_facts = 18;
+  // Artifacts the agent installed.
+  repeated InstalledArtifact artifacts = 19;
+  // Limits of the Kafka log files the agent applies; unset when Kafka keeps the logging
+  // configuration of its release.
+  KafkaLogging logging = 20;
+}
+
+// NodePaths are the directories an agent works with: those of the install script, or of the
+// server.properties of an adopted node.
+message NodePaths {
+  // log.dirs: one directory, or several for JBOD.
+  repeated string data_dirs = 1;
+  // metadata.log.dir; empty when the metadata log lives in the first data directory.
+  string metadata_dir = 2;
+  // LOG_DIR: the application logs of Kafka.
+  string log_dir = 3;
+  // The Kafka releases the agent installs.
+  string kafka_dir = 4;
+  // The files of WriteFiles and the logging configuration the agent writes.
+  string managed_dir = 5;
+  // The artifacts of InstallArtifact.
+  string artifacts_dir = 6;
+}
+
+message DirectoryUsage {
+  string path = 1;
+  // Size of the files below the directory.
+  int64 used_bytes = 2;
+  // Free space of its file system for unprivileged users, and the size of that file system.
+  int64 free_bytes = 3;
+  int64 total_bytes = 4;
+}
+
+// HostFacts describe the host and the Kafka process the agent runs, for host checks.
+message HostFacts {
+  // Unix time in milliseconds when the agent read them.
+  int64 collected_ms = 1;
+  // PRETTY_NAME of /etc/os-release, and the kernel release.
+  string os = 2;
+  string kernel = 3;
+  int64 memory_bytes = 4;
+  int64 swap_bytes = 5;
+  // Selected mode of /sys/kernel/mm/transparent_hugepage/enabled: always, madvise or never.
+  string transparent_hugepages = 6;
+  // Kernel settings; -1 when unknown.
+  int64 net_core_rmem_max = 7;
+  int64 net_core_wmem_max = 8;
+  int64 vm_max_map_count = 9;
+  int64 vm_swappiness = 10;
+  // Soft limits of the Kafka process from /proc/<pid>/limits: -1 for unlimited, 0 when no Kafka
+  // process runs or its limits cannot be read.
+  int64 kafka_open_files_limit = 11;
+  int64 kafka_processes_limit = 12;
+  // systemctl is-enabled of brokerium-kafka.service: enabled, disabled and so on; empty when
+  // Kafka is not a systemd unit.
+  string kafka_unit_enabled = 13;
+  // The jars whose names start with kafka in libs of the Kafka installation that runs, else of the
+  // active release.
+  repeated string kafka_jars = 14;
+  // Size and number of the files in the Kafka log directory (LOG_DIR).
+  int64 log_dir_bytes = 15;
+  int64 log_dir_files = 16;
+}
+
+message InstalledArtifact {
+  string kind = 1;
+  string version = 2;
+  // Absolute path of the file.
+  string path = 3;
+  string sha256 = 4;
 }
 
 // KafkaProcess is a Kafka broker or controller JVM (main class kafka.Kafka) read from /proc.

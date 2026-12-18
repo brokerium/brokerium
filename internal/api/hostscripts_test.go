@@ -145,6 +145,45 @@ func (h *fakeHost) calls(t *testing.T) string {
 	return string(raw)
 }
 
+func TestUninstallScriptWithTheDirectoriesOfTheHost(t *testing.T) {
+	t.Parallel()
+	h := newFakeHost(t, false)
+	l := h.layout
+	data1, data2, meta := filepath.Join(h.root, "data/1"), filepath.Join(h.root, "data/2"), filepath.Join(h.root, "meta")
+	releases, logs := filepath.Join(h.root, "srv/kafka"), filepath.Join(h.root, "var/log/kafka")
+	for _, d := range []string{data1, data2, meta, filepath.Join(releases, "4.4.0"), filepath.Join(l.ArtifactsDir, "jmx-exporter"), logs} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := "BROKERIUM_AGENT_KAFKA_DATA_DIRS=" + data1 + "," + data2 + "\nBROKERIUM_AGENT_KAFKA_METADATA_DIR=" + meta +
+		"\nBROKERIUM_AGENT_KAFKA_DIR=" + releases + "\nBROKERIUM_AGENT_KAFKA_LOG_DIR=" + logs + "\n"
+	if err := os.WriteFile(l.EnvFile, []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := h.uninstall(t, nil)
+	if code != 0 || !strings.Contains(out, "kept the Kafka data in "+data2) || !strings.Contains(out, "kept the Kafka logs in "+logs) {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if !h.exists(meta) || !h.exists(releases) || !h.exists(l.ArtifactsDir) {
+		t.Fatal("the script removed data or releases without being asked")
+	}
+	// The environment file is gone now: the directories are passed after sudo.
+	code, out = h.uninstall(t, []string{"BROKERIUM_AGENT_KAFKA_DATA_DIRS=" + data1 + "," + data2, "BROKERIUM_AGENT_KAFKA_METADATA_DIR=" + meta,
+		"BROKERIUM_AGENT_KAFKA_DIR=" + releases}, "--delete-data", "--remove-kafka")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, p := range []string{data1, data2, meta, releases, l.ArtifactsDir} {
+		if h.exists(p) {
+			t.Errorf("%s was not removed:\n%s", p, out)
+		}
+	}
+	if !h.exists(logs) {
+		t.Error("the Kafka logs outside the agent state were removed")
+	}
+}
+
 func TestUninstallScript(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

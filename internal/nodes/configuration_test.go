@@ -50,7 +50,7 @@ func renderNode(c *store.Cluster, cfg *store.KafkaConfiguration, role string) (m
 	if docker {
 		host = NodeName(c.Name, role, id)
 	}
-	p := renderProperties(s, docker, role, host, defaultDataDir, id, rack, "dynamic", "kafka-c1.example.net:9093")
+	p := renderProperties(s, docker, role, host, defaultDirs, id, rack, "dynamic", "kafka-c1.example.net:9093")
 	configure(p, valuesFor(cfg, role, id))
 	return p, heap
 }

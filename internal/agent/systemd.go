@@ -87,22 +87,26 @@ func (k *Kafka) mainPID() int64 {
 	return pid
 }
 
-// writeUnit writes the Kafka unit of an agent running as root.
-func (k *Kafka) writeUnit(home string) error {
-	user := k.cfg.KafkaUser
-	if user == "" {
-		user = "kafka"
+// writeUnit writes the Kafka unit of an agent running as root for release version in home. The
+// caller holds k.mu.
+func (k *Kafka) writeUnit(version, home string) error {
+	user := k.kafkaUser()
+	env, err := k.kafkaEnv(version)
+	if err != nil {
+		return err
 	}
-	logDir := filepath.Join(k.cfg.DataDir, "logs")
+	// Environment= splits unquoted values at spaces; the checked values contain no quotes.
+	var environment strings.Builder
+	for _, e := range env {
+		environment.WriteString(`Environment="` + e + "\"\n")
+	}
 	unit := fmt.Sprintf(`[Unit]
 Description=Apache Kafka managed by brokerium-agent
 After=network-online.target
 
 [Service]
 User=%s
-Environment=KAFKA_HEAP_OPTS=%s
-Environment=LOG_DIR=%s
-ExecStart=%s %s
+%sExecStart=%s %s
 KillSignal=SIGTERM
 SuccessExitStatus=143
 TimeoutStopSec=120
@@ -111,7 +115,8 @@ LimitNOFILE=1000000
 
 [Install]
 WantedBy=multi-user.target
-`, user, k.state.HeapOpts, logDir, filepath.Join(home, "bin", "kafka-server-start.sh"), k.configPath())
+`, user, environment.String(), filepath.Join(home, "bin", "kafka-server-start.sh"), k.configPath())
+	logDir := k.logDir()
 	if err := os.MkdirAll(logDir, 0o755); err != nil { //nolint:gosec // Kafka writes its logs here as the kafka account
 		return err
 	}
@@ -121,14 +126,14 @@ WantedBy=multi-user.target
 	if err := os.WriteFile(k.unitFile, []byte(unit), 0o644); err != nil { //nolint:gosec // systemd unit files are world-readable
 		return err
 	}
-	_, err := k.run(context.Background(), nil, k.systemctl, "daemon-reload")
+	_, err = k.run(context.Background(), nil, k.systemctl, "daemon-reload")
 	return err
 }
 
 // startUnit starts Kafka through the static unit, which runs the release behind currentLink with
-// the heap options of kafka.env. The caller holds k.mu.
-func (k *Kafka) startUnit(home string) error {
-	if err := k.writeKafkaEnv(); err != nil {
+// the environment of kafka.env. The caller holds k.mu.
+func (k *Kafka) startUnit(version, home string) error {
+	if err := k.writeKafkaEnv(version); err != nil {
 		return err
 	}
 	action := "restart"
@@ -147,18 +152,90 @@ func (k *Kafka) startUnit(home string) error {
 	return k.controlUnit(action)
 }
 
-// writeKafkaEnv writes the environment file of the static unit. systemd reads it as root, so only
-// heap options that pass the agent configuration rules go in.
-func (k *Kafka) writeKafkaEnv() error {
-	if err := agentcfg.ValidateHeap(k.state.HeapOpts); err != nil {
+// writeKafkaEnv writes the environment file of the static unit for release version. systemd reads
+// it as root, so only values that pass the agent configuration rules go in. The caller holds
+// k.mu.
+func (k *Kafka) writeKafkaEnv(version string) error {
+	env, err := k.kafkaEnv(version)
+	if err != nil {
 		return fmt.Errorf("writing %s: %w", k.kafkaEnvPath(), err)
 	}
-	env := "# Managed by brokerium-agent; changes are overwritten.\n"
-	if k.state.HeapOpts != "" {
-		env += "KAFKA_HEAP_OPTS=" + k.state.HeapOpts + "\n"
-	}
-	return writeFileAtomic(k.kafkaEnvPath(), []byte(env), 0o644)
+	content := "# Managed by brokerium-agent; changes are overwritten.\n" + strings.Join(env, "\n") + "\n"
+	return writeFileAtomic(k.kafkaEnvPath(), []byte(content), 0o644)
 }
+
+// kafkaEnv is the environment of Kafka for release version: the heap, KAFKA_OPTS, the logging
+// configuration of its Kafka line, which it writes, and LOG_DIR, each checked by the agent
+// configuration rules. The caller holds k.mu.
+func (k *Kafka) kafkaEnv(version string) ([]string, error) {
+	var env []string
+	if err := agentcfg.ValidateHeap(k.state.HeapOpts); err != nil {
+		return nil, err
+	}
+	if k.state.HeapOpts != "" {
+		env = append(env, "KAFKA_HEAP_OPTS="+k.state.HeapOpts)
+	}
+	if err := k.checkKafkaOptsLocked(k.state.KafkaOpts); err != nil {
+		return nil, err
+	}
+	if k.state.KafkaOpts != "" {
+		env = append(env, "KAFKA_OPTS="+k.state.KafkaOpts)
+	}
+	log4j, err := k.writeLogging(version)
+	if err != nil {
+		return nil, err
+	}
+	if log4j != "" {
+		env = append(env, "KAFKA_LOG4J_OPTS="+log4j)
+	}
+	if err := agentcfg.ValidateDir(k.logDir()); err != nil {
+		return nil, fmt.Errorf("log %w", err)
+	}
+	return append(env, "LOG_DIR="+k.logDir()), nil
+}
+
+// setAutostart enables or disables the Kafka unit unless it already is. Kafka starts and stops
+// either way: hosts installed before 0.5.0 lack the sudo rules until the install command runs
+// again, and the host facts report the state of the unit.
+func (k *Kafka) setAutostart(enabled bool) {
+	if k.cfg.Process != "systemd" || unitEnabled(k.unitState()) == enabled {
+		return
+	}
+	action := "disable"
+	if enabled {
+		action = "enable"
+	}
+	if err := k.controlUnit(action); err != nil {
+		k.log.Warn("changing the autostart of the Kafka unit", "action", action, "error", err)
+	}
+}
+
+// reconcileAutostart enables the Kafka unit if Kafka should run and disables it otherwise, as
+// after an upgrade from an agent without autostart.
+func (k *Kafka) reconcileAutostart() {
+	k.mu.Lock()
+	running := k.state.Running
+	k.mu.Unlock()
+	if !running {
+		if _, err := os.Stat(k.unitFile); k.root && err != nil {
+			return
+		}
+	}
+	k.setAutostart(running)
+}
+
+// unitState is the answer of systemctl is-enabled for the Kafka unit, such as enabled, disabled
+// or not-found; empty without systemd.
+func (k *Kafka) unitState() string {
+	if k.cfg.Process != "systemd" {
+		return ""
+	}
+	out, _ := k.run(context.Background(), nil, k.systemctl, "is-enabled", kafkaUnit)
+	state, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return state
+}
+
+func unitEnabled(state string) bool { return state == "enabled" || state == "enabled-runtime" }
 
 // replaceSymlink points link at target with one rename, so the link is never missing.
 func replaceSymlink(target, link string) error {
@@ -187,7 +264,7 @@ func (k *Kafka) prepareUnit() error {
 	if !ok {
 		return nil
 	}
-	if err := k.writeKafkaEnv(); err != nil {
+	if err := k.writeKafkaEnv(k.state.ActiveVersion); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(k.currentLink()); errors.Is(err, fs.ErrNotExist) {

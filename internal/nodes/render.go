@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -291,38 +292,74 @@ func controllerPort(s Settings, role string, id int32) int {
 	return s.PortBase + int(id)
 }
 
-// dataDirOf is the log.dirs of node n: the Kafka data directory its agent reports, else
-// defaultDataDir. Docker nodes keep their data volume at defaultDataDir.
-func dataDirOf(docker bool, n *store.Node) (string, error) {
+// nodeDirs are the directories in the configuration of a node: log.dirs, metadata.log.dir and
+// LOG_DIR.
+type nodeDirs struct {
+	data []string
+	// metadata is empty when the metadata log lives in the first data directory.
+	metadata string
+	// logs is LOG_DIR; empty leaves it to the agent.
+	logs string
+}
+
+// defaultDirs are the directories of Docker nodes and of agents that report none.
+var defaultDirs = nodeDirs{data: []string{defaultDataDir}}
+
+// dirsOf returns the directories of node n from what its agent reports: all of them from agents
+// from 0.5.0, the data directory from agents from 0.3.2, else defaultDirs. Docker nodes keep their
+// data volume at defaultDataDir.
+func dirsOf(docker bool, n *store.Node) (nodeDirs, error) {
 	var st struct {
 		KafkaDataDir string `json:"kafkaDataDir"`
+		Paths        *struct {
+			DataDirs    []string `json:"dataDirs"`
+			MetadataDir string   `json:"metadataDir"`
+			LogDir      string   `json:"logDir"`
+		} `json:"paths"`
 	}
-	if docker || json.Unmarshal(n.Status, &st) != nil || st.KafkaDataDir == "" {
-		return defaultDataDir, nil
+	if docker || json.Unmarshal(n.Status, &st) != nil {
+		return defaultDirs, nil
 	}
-	if err := agentcfg.ValidateDataDir(st.KafkaDataDir); err != nil {
-		return "", fmt.Errorf("the agent of %s reports a data directory Brokerium cannot configure: %w", n.Name, err)
+	d := nodeDirs{}
+	switch {
+	case st.Paths != nil && len(st.Paths.DataDirs) > 0:
+		d = nodeDirs{data: st.Paths.DataDirs, metadata: st.Paths.MetadataDir, logs: st.Paths.LogDir}
+	case st.KafkaDataDir != "":
+		d.data = []string{st.KafkaDataDir}
+	default:
+		return defaultDirs, nil
 	}
-	return st.KafkaDataDir, nil
+	for _, dir := range append(slices.Clone(d.data), d.metadata, d.logs) {
+		if dir == "" {
+			continue
+		}
+		if err := agentcfg.ValidateDataDir(dir); err != nil {
+			return nodeDirs{}, fmt.Errorf("the agent of %s reports a directory Brokerium cannot configure: %w", n.Name, err)
+		}
+	}
+	return d, nil
 }
 
 // renderProperties builds server.properties for a node before the configuration of its cluster
 // is applied (see configure): the keys Brokerium owns and its defaults. host is the container name
-// of a Docker node and the advertised host of an agent node, dataDir its Kafka data directory.
-// quorum is either a bootstrap server list (dynamic) or a voters string (static). Docker lab nodes
-// get a second client listener published on localhost; agent nodes have one, advertised on their
-// host. Combined nodes have the client listeners of a broker and the controller listener of a
+// of a Docker node and the advertised host of an agent node, dirs its Kafka directories. quorum is
+// either a bootstrap server list (dynamic) or a voters string (static). Docker lab nodes get a
+// second client listener published on localhost; agent nodes have one, advertised on their host.
+// Combined nodes have the client listeners of a broker and the controller listener of a
 // controller.
-func renderProperties(s Settings, docker bool, role, host, dataDir string, id int32, rack, quorumKind, quorum string) map[string]string {
+func renderProperties(s Settings, docker bool, role, host string, dirs nodeDirs, id int32, rack, quorumKind, quorum string) map[string]string {
 	p := map[string]string{
 		"node.id":                   strconv.Itoa(int(id)),
 		"controller.listener.names": "CONTROLLER",
-		"log.dirs":                  dataDir,
+		"log.dirs":                  strings.Join(dirs.data, ","),
 		// ACLs are enforced once defined; without any ACL access stays open, and the
 		// PLAINTEXT lab principal remains a super user.
 		"authorizer.class.name":          "org.apache.kafka.metadata.authorizer.StandardAuthorizer",
 		"allow.everyone.if.no.acl.found": "true",
 		"super.users":                    "User:ANONYMOUS",
+	}
+	if dirs.metadata != "" {
+		p["metadata.log.dir"] = dirs.metadata
 	}
 	for k, d := range defaultsFor(s, docker, role) {
 		p[k] = d.Value

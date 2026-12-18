@@ -85,6 +85,138 @@ func TestValidateDataDir(t *testing.T) {
 	}
 }
 
+func TestValidateDir(t *testing.T) {
+	t.Parallel()
+	for dir, ok := range map[string]bool{"/var/lib/kafka/data": true, "/data/kafka-1": true, "/mnt/disk@2/kafka+logs:a": true,
+		"/": false, "": false, "data/kafka": false, "/data/kafka/": false, "/data//kafka": false, "/data/./kafka": false,
+		"/data/../etc": false, "/data/..": false, "/data/a,/data/b": false, "/data/kafka 1": false, "/data/kafka\nx": false,
+		"/" + strings.Repeat("d", 1024): false} {
+		if err := ValidateDir(dir); (err == nil) != ok {
+			t.Errorf("ValidateDir(%q) = %v, want ok=%v", dir, err, ok)
+		}
+	}
+}
+
+func TestParseDirs(t *testing.T) {
+	t.Parallel()
+	got := ParseDirs(" /data/1,/data/2 ,,/data/3")
+	if strings.Join(got, "|") != "/data/1|/data/2|/data/3" {
+		t.Errorf("ParseDirs = %q", got)
+	}
+	if ParseDirs("") != nil {
+		t.Error("an empty list has directories")
+	}
+}
+
+func TestValidateLayout(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		data     []string
+		metadata string
+		logs     string
+		want     string
+	}{
+		{"one data directory", []string{"/var/lib/kafka/data"}, "", "/var/lib/brokerium-agent/logs", ""},
+		{"JBOD with metadata and logs apart", []string{"/data/1", "/data/2"}, "/meta/kafka", "/var/log/kafka", ""},
+		{"metadata in a data directory", []string{"/data/1", "/data/2"}, "/data/2", "", ""},
+		{"no data directory", nil, "", "", "no Kafka data directory"},
+		{"a relative data directory", []string{"data"}, "", "", "data directory"},
+		{"the same data directory twice", []string{"/data/1", "/data/1"}, "", "", "overlap"},
+		{"a data directory inside another", []string{"/data", "/data/2"}, "", "", "/data and /data/2 overlap"},
+		{"metadata inside a data directory", []string{"/data/1"}, "/data/1/meta", "", "metadata directory /data/1/meta overlaps"},
+		{"a data directory inside the metadata directory", []string{"/meta/data"}, "/meta", "", "overlaps"},
+		{"an invalid metadata directory", []string{"/data/1"}, "/meta/../x", "", "metadata directory"},
+		{"logs inside a data directory", []string{"/data/1"}, "", "/data/1/logs", "log directory /data/1/logs overlaps"},
+		{"logs in the metadata directory", []string{"/data/1"}, "/meta", "/meta", "overlaps the Kafka data in /meta"},
+		{"an invalid log directory", []string{"/data/1"}, "", "logs", "log directory"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := ValidateLayout(tt.data, tt.metadata, tt.logs)
+			if (tt.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.want)) {
+				t.Fatalf("ValidateLayout = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateManagedName(t *testing.T) {
+	t.Parallel()
+	for name, ok := range map[string]bool{"log4j2.yaml": true, "tls/node.pem": true, "jmx/exporter-config.yaml": true, "_x": true,
+		"": false, "/etc/passwd": false, "../agent.pem": false, "tls/../../agent.pem": false, "tls//node.pem": false,
+		".hidden": false, "tls/.key": false, "tls/": false, "a b": false, "a\nb": false, "ä": false, strings.Repeat("a", 256): false} {
+		if err := ValidateManagedName(name); (err == nil) != ok {
+			t.Errorf("ValidateManagedName(%q) = %v, want ok=%v", name, err, ok)
+		}
+	}
+}
+
+func TestValidateLogging(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		days, files int32
+		ok          bool
+	}{{7, 100, true}, {1, 1, true}, {3650, 10000, true}, {0, 100, false}, {7, 0, false}, {3651, 1, false}, {1, 10001, false}, {-1, 5, false}}
+	for _, tt := range tests {
+		if err := ValidateLogging(tt.days, tt.files); (err == nil) != tt.ok {
+			t.Errorf("ValidateLogging(%d, %d) = %v, want ok=%v", tt.days, tt.files, err, tt.ok)
+		}
+	}
+}
+
+func TestValidateKafkaOpts(t *testing.T) {
+	t.Parallel()
+	const artifacts, managed = "/opt/brokerium/artifacts", "/var/lib/brokerium-agent/kafka"
+	jar := artifacts + "/jmx-exporter/1.7.0/jmx_prometheus_javaagent-1.7.0.jar"
+	tests := []struct {
+		name, opts, want string
+	}{
+		{"none", "", ""},
+		{"the exporter", JavaAgent(jar, "0.0.0.0", 9141, managed+"/jmx-exporter.yaml"), ""},
+		{"a host name", JavaAgent(jar, "kafka-1.example.com", 9141, managed+"/jmx/config.yaml"), ""},
+		{"an IPv6 address", JavaAgent(jar, "::", 9141, managed+"/jmx-exporter.yaml"), ""},
+		{"a second option", JavaAgent(jar, "0.0.0.0", 9141, managed+"/x.yaml") + " -Dx=y", "only -javaagent"},
+		{"another JVM option", "-XX:OnOutOfMemoryError=id", "only -javaagent"},
+		{"a jar elsewhere", JavaAgent("/tmp/evil.jar", "0.0.0.0", 9141, managed+"/x.yaml"), "not an artifact"},
+		{"a jar outside through ..", JavaAgent(artifacts+"/../evil.jar", "0.0.0.0", 9141, managed+"/x.yaml"), "not an artifact"},
+		{"a configuration elsewhere", JavaAgent(jar, "0.0.0.0", 9141, "/etc/x.yaml"), "not a file in the managed directory"},
+		{"a hidden configuration", JavaAgent(jar, "0.0.0.0", 9141, managed+"/.x.yaml"), "file name"},
+		{"port 0", JavaAgent(jar, "0.0.0.0", 0, managed+"/x.yaml"), "port 0"},
+		{"port 70000", JavaAgent(jar, "0.0.0.0", 70000, managed+"/x.yaml"), "port 70000"},
+		{"a bad host", JavaAgent(jar, "10.0.0.256", 9141, managed+"/x.yaml"), "neither a DNS name"},
+		{"a host with an underscore", JavaAgent(jar, "kafka_1", 9141, managed+"/x.yaml"), "only -javaagent"},
+		{"a bad IPv6 address", "-javaagent:" + jar + "=[1::2::3]:9141:" + managed + "/x.yaml", "not an IPv6 address"},
+		{"a line break", JavaAgent(jar, "0.0.0.0", 9141, managed+"/x.yaml") + "\nUser=root", "only -javaagent"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := ValidateKafkaOpts(tt.opts, artifacts, managed)
+			if (tt.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.want)) {
+				t.Fatalf("ValidateKafkaOpts(%q) = %v, want %q", tt.opts, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateLog4jOpts(t *testing.T) {
+	t.Parallel()
+	const managed = "/var/lib/brokerium-agent/kafka"
+	for opts, ok := range map[string]bool{"": true, "-Dlog4j2.configurationFile=" + managed + "/log4j2.yaml": true,
+		"-Dlog4j.configuration=file:" + managed + "/log4j.properties":  true,
+		"-Dlog4j2.configurationFile=/opt/kafka/config/log4j2.yaml":     false,
+		"-Dlog4j2.configurationFile=" + managed + "/../agent.pem":      false,
+		"-Dlog4j.configuration=" + managed + "/log4j.properties":       false,
+		"-Dlog4j2.configurationFile=" + managed + "/log4j2.yaml -Dx=1": false,
+		"-Xmx1g": false} {
+		if err := ValidateLog4jOpts(opts, managed); (err == nil) != ok {
+			t.Errorf("ValidateLog4jOpts(%q) = %v, want ok=%v", opts, err, ok)
+		}
+	}
+}
+
 func TestValidateRack(t *testing.T) {
 	t.Parallel()
 	for rack, ok := range map[string]bool{"": true, "rack-a": true, "eu-west-1a": true, "Rack_1.2": true,

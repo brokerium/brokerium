@@ -18,7 +18,10 @@ rules are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 | `internal/ops` | Operations engine and Kafka-level operation types (rebalance, drain, finalize, ...) |
 | `internal/nodes` | Node lifecycle operations (bootstrap, add, replace, quorum, restart, upgrade, Strimzi pools) |
 | `internal/agentgw` | gRPC gateway for agents, internal CA, join tokens |
-| `internal/agent` | Agent runtime: Kafka installer, config writer, storage format, process manager |
+| `internal/agent` | Agent runtime: Kafka installer, config writer, storage format, process manager, managed files, artifacts, host facts |
+| `internal/agentcfg`, `internal/agenthost` | Rules for what the server sends to agents and for host directories; the layout of agent hosts |
+| `internal/agentcaps`, `internal/agentseal` | Capabilities agents announce; payloads sealed for one agent (HPKE) |
+| `internal/kafkalog` | Logging configuration of managed Kafka nodes with bounded log files, per Kafka line |
 | `internal/provider` | `docker` (lab containers), `strimzi` (Kubernetes REST client and Strimzi resources) |
 | `internal/api` | HTTP handlers, auth middleware, JSON contracts, agent install script |
 | `internal/auth`, `internal/secrets` | Password hashing, tokens, roles; sealing of stored credentials |
@@ -97,16 +100,20 @@ Release builds never use `licensetest`, and the release workflow refuses binarie
 `make e2e` runs the scenarios in `test/e2e` against a running lab and server. Variables:
 
 - `BROKERIUM_E2E_HEAVY=1` enables scenarios that create Docker clusters. A server on the host
-  offers them only with `BROKERIUM_DOCKER_PROVIDER=on`, which `make dev` sets.
+  offers them only with `BROKERIUM_DOCKER_PROVIDER=on`, which `make dev` sets. It also enables
+  `TestBoundedKafkaLogs`, which needs only Docker: it runs Kafka in containers with the logging
+  configuration of the agent, rolled every second, in the images `BROKERIUM_E2E_KAFKA4_IMAGE`
+  (default `apache/kafka:4.3.1`) and `BROKERIUM_E2E_KAFKA3_IMAGE` (default `apache/kafka:3.9.2`).
 - `BROKERIUM_E2E_UPGRADE_FROM` and `BROKERIUM_E2E_UPGRADE_TO` (default `4.3.1` and `4.4.0`) are
   the releases of `TestRollingUpgrade`.
 - `BROKERIUM_E2E_CONTROLLERS` lists controller addresses, from which `TestControllersDirect`
   reads the quorum without brokers.
 - `BROKERIUM_E2E_STRIMZI_KUBECONFIG` points to the kubeconfig of the Strimzi lab.
 - `BROKERIUM_E2E_VM=1` with `BROKERIUM_E2E_URL` runs the agent installer scenarios against the
-  VM lab. With `BROKERIUM_E2E_VM_PREVIOUS` set to a directory with the `install.sh` and the
-  Linux `brokerium-agent` of an earlier release, the hosts are installed with those first and
-  then converted by the current installer.
+  VM lab: a cluster on systemd hosts, a host with directories of its own, reboots with and
+  without the agent, and the uninstall script. With `BROKERIUM_E2E_VM_PREVIOUS` set to a directory
+  with the `install.sh` and the Linux `brokerium-agent` of an earlier release, the hosts are
+  installed with those first and then converted by the current installer.
 - `BROKERIUM_E2E_KEEP=1` keeps the clusters a test created.
 - `BROKERIUM_E2E_CERT_LIFETIME=3m` waits for an agent certificate renewal; start the server
   with the same `BROKERIUM_AGENT_CERT_LIFETIME`.
@@ -133,9 +140,9 @@ In CI, the `e2e` workflow runs on pull requests, nightly and on demand, in four 
 
 - `api`: the scenarios against beta and the small Docker cluster `ci-small`, then the scenario of
   agents behind OpenResty;
-- `docker-clusters`: the scenarios that create Docker clusters. Their agents download the Kafka
-  releases they install from a mirror on the runner (`BROKERIUM_KAFKA_MIRROR`), which serves
-  archives cached from the Apache mirrors;
+- `docker-clusters`: the scenarios that create Docker clusters, and `TestBoundedKafkaLogs`. The
+  agents download the Kafka releases they install from a mirror on the runner
+  (`BROKERIUM_KAFKA_MIRROR`), which serves archives cached from the Apache mirrors;
 - `zookeeper`: the scenarios against the ZooKeeper-based lab clusters delta and epsilon, which
   they register themselves; the Kafka 3.5.2 release for the image of delta is cached;
 - `enterprise`: the Enterprise scenarios against beta.
