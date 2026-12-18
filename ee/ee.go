@@ -20,6 +20,7 @@ import (
 	"github.com/brokerium/brokerium/ee/monitoring"
 	"github.com/brokerium/brokerium/ee/problems"
 	"github.com/brokerium/brokerium/ee/security"
+	"github.com/brokerium/brokerium/ee/takeover"
 	"github.com/brokerium/brokerium/internal/api"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/config"
@@ -74,6 +75,8 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	d.Engine.Register(settings.OperationTypes(), settings.StepKinds())
 	if d.Nodes != nil {
 		d.Nodes.NewClusters = settings
+		nodeTakeover := takeover.New(d.Store, d.Nodes)
+		d.Engine.Register(nodeTakeover.OperationTypes(), nodeTakeover.StepKinds())
 	}
 	exts := []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
