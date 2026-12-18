@@ -3,6 +3,7 @@
 package nodes
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,9 +19,41 @@ import (
 	agentv1 "github.com/brokerium/brokerium/proto/brokerium/agent/v1"
 )
 
-// boundedLogs are the limits of the Kafka log files of managed nodes (#143); the configuration
-// of clusters makes them configurable later (ADR 0025).
-var boundedLogs = &agentv1.KafkaLogging{MaxAgeDays: int32(kafkalog.DefaultMaxAge / (24 * time.Hour)), MaxFiles: kafkalog.DefaultMaxFiles}
+// DefaultLogLimits are the limits of the Kafka log files of managed nodes unless the configuration
+// of their cluster sets others.
+func DefaultLogLimits() store.LogLimits {
+	return store.LogLimits{MaxAgeDays: int32(kafkalog.DefaultMaxAge / (24 * time.Hour)), MaxFiles: kafkalog.DefaultMaxFiles}
+}
+
+// LogLimits are the limits of the Kafka log files of the nodes of a cluster with configuration
+// cfg.
+func LogLimits(cfg *store.KafkaConfiguration) store.LogLimits {
+	if cfg != nil && cfg.Logging != nil {
+		return *cfg.Logging
+	}
+	return DefaultLogLimits()
+}
+
+// LogLimitsNeedRestart reports whether node n of cluster c applies new limits of its log files
+// only when Kafka starts: log4j2 of Kafka 4 reads its configuration at startup, while the agent
+// deletes the rolled files of Kafka 3 itself with the limits it was sent last.
+func LogLimitsNeedRestart(c *store.Cluster, n *store.Node) bool {
+	var st struct {
+		ActiveVersion string `json:"activeVersion"`
+		KafkaProcess  *struct {
+			Version string `json:"version"`
+		} `json:"kafkaProcess"`
+	}
+	_ = json.Unmarshal(n.Status, &st)
+	version := st.ActiveVersion
+	if st.KafkaProcess != nil && st.KafkaProcess.Version != "" {
+		version = st.KafkaProcess.Version
+	}
+	if version == "" {
+		version = settingsOf(c).KafkaVersion
+	}
+	return kafkalog.Major(version) != 3
+}
 
 // RequireCapability refuses a step on node n whose agent lacks a capability, with an error that
 // names the agent version it needs (ADR 0027).

@@ -209,7 +209,8 @@ they connect, every five minutes and after Kafka starts or stops: the operating 
 memory and swap, transparent huge pages, `net.core.rmem_max`, `net.core.wmem_max`,
 `vm.max_map_count`, `vm.swappiness`, the open-file and process limits of the Kafka process,
 whether its unit is enabled, the Kafka jars it runs, the size of its log files and the Java
-version. The same data is in `GET /api/v1/nodes`.
+version. The same data is in `GET /api/v1/nodes`, and with Brokerium Enterprise the
+[problems](problems.md#rules) check them.
 
 Every node has an **advertised host**: the address the listeners of its Kafka node advertise,
 which clients, the other nodes and the server connect to. It starts as the host name the agent
@@ -334,7 +335,8 @@ with the appenders and loggers of the default configuration of that line, and st
 (`KAFKA_LOG4J_OPTS`). Rolled files older than 7 days, and those beyond the newest 100 of each log,
 are deleted: by log4j2 at every rollover on Kafka 4, and by the agent every five minutes on
 Kafka 3, whose log4j does not delete files. The garbage collection log keeps the rotation of the
-Kafka scripts.
+Kafka scripts. With Brokerium Enterprise, the [Configuration tab](configuration.md#kafka-logs)
+changes both limits per cluster; without it, clusters keep the limits they were given.
 
 The configuration takes effect when Brokerium configures a node: when it creates it, and at a
 rolling restart or a rolling upgrade. Adopted nodes keep their own logging configuration, and so

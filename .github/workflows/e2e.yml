@@ -36,7 +36,7 @@ env:
   OTHER_SCENARIOS: TestStrimzi|TestAgentVMs
   # The scenarios of the Enterprise build (tags e2e,enterprise); the enterprise job fails for one
   # without a job.
-  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems|TestEnterpriseGroupTools|TestEnterpriseConfiguration|TestEnterpriseSecurity
+  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems|TestEnterpriseGroupTools|TestEnterpriseConfiguration|TestEnterpriseJMXExporter|TestEnterpriseSecurity
 
 jobs:
   changes:
@@ -365,6 +365,10 @@ jobs:
     if: needs.changes.outputs.enterprise == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # TestEnterpriseJMXExporter: the agents of Docker clusters download the JMX exporter from the
+      # mirror of this job on the lab network; the server reads the mirror through /etc/hosts.
+      BROKERIUM_KAFKA_MIRROR: http://kafka-mirror:8090/kafka
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: jdx/mise-action@v5.6.1
@@ -413,6 +417,56 @@ jobs:
       # TestEnterpriseSecurity creates one with TLS and SASL listeners.
       - name: Agent image for Docker clusters
         run: docker build -f deploy/docker/agent-lab.Dockerfile --build-arg VERSION=ci -t "$BROKERIUM_AGENT_IMAGE" .
+      # The release of the JMX exporter that Brokerium installs, read from the code.
+      - name: JMX exporter release
+        id: jmx-exporter
+        run: |
+          version=$(sed -nE 's/.*Kind: "jmx-exporter", Version: "([0-9.]+)".*/\1/p' internal/nodes/agentcommands.go)
+          sum=$(sed -nE 's/^[[:space:]]*SHA256: "([0-9a-f]{64})".*/\1/p' internal/nodes/agentcommands.go)
+          test -n "$version" && test -n "$sum"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+      - name: Cached JMX exporter
+        id: jmx-exporter-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: artifact-mirror
+          key: jmx-exporter-${{ steps.jmx-exporter.outputs.version }}
+      - name: Download the JMX exporter
+        if: steps.jmx-exporter-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.jmx-exporter.outputs.version }}
+          SHA256: ${{ steps.jmx-exporter.outputs.sha256 }}
+        run: |
+          dir=artifact-mirror/kafka/jmx-exporter/$VERSION file=jmx_prometheus_javaagent-$VERSION.jar
+          mkdir -p "$dir"
+          curl -fsSL --connect-timeout 20 --retry 2 -o "$dir/$file" \
+            "https://github.com/prometheus/jmx_exporter/releases/download/$VERSION/$file"
+          echo "$SHA256  $dir/$file" | sha256sum -c -
+      - name: Cache the JMX exporter
+        if: steps.jmx-exporter-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: artifact-mirror
+          key: jmx-exporter-${{ steps.jmx-exporter.outputs.version }}
+      # Served in the layout of the artifacts below the Kafka mirror, <mirror>/<kind>/<version>/<file>.
+      - name: Artifact mirror
+        env:
+          VERSION: ${{ steps.jmx-exporter.outputs.version }}
+        run: |
+          cat > artifact-mirror.conf <<'EOF'
+          server {
+              listen 8090;
+              root /srv;
+          }
+          EOF
+          image=openresty/openresty:1.31.1.1-4-alpine
+          docker run -d --name kafka-mirror --network brokerium-lab -p 8090:8090 \
+            -v "$PWD/artifact-mirror:/srv:ro" -v "$PWD/artifact-mirror.conf:/etc/nginx/conf.d/default.conf:ro" "$image"
+          echo "127.0.0.1 kafka-mirror" | sudo tee -a /etc/hosts
+          url=$BROKERIUM_KAFKA_MIRROR/jmx-exporter/$VERSION/jmx_prometheus_javaagent-$VERSION.jar
+          curl -fsSI --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null "$url"
+          docker run --rm --network brokerium-lab --entrypoint wget "$image" -q --spider "$url"
       # licensetest makes the server trust the public test signing key, with which the scenarios
       # sign their license keys. The scenarios use the API only, so there is no dashboard build.
       - name: Build
@@ -441,6 +495,7 @@ jobs:
           tail -n 200 server.log
           docker ps -a
           docker compose -f deploy/lab/compose.yaml --profile delta --profile epsilon logs --tail 50 2>&1 || true
+          docker logs --tail 50 kafka-mirror 2>&1 || true
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

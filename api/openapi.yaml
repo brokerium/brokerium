@@ -102,6 +102,43 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /metrics/targets:
+    get:
+      tags: [monitoring]
+      summary: JMX exporters for the HTTP service discovery of Prometheus
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. The JMX exporters that `install-jmx-exporter`
+        installed, in the format of the HTTP service discovery of Prometheus (`http_sd_configs`):
+        one target group per node whose agent reports the exporter, at the advertised host of agent
+        nodes and at the container of Docker nodes on the lab network, on the port of the exporter.
+        Takes the bearer token of `GET /metrics` and answers like it: 404 without a token, 401 for
+        a wrong one and 403 `license_required` without a license that covers `monitoring`.
+      security: [{ metricsToken: [] }]
+      responses:
+        "200":
+          description: The target groups, empty without exporters.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [targets, labels]
+                  properties:
+                    targets: { type: array, items: { type: string }, examples: [["kafka-1.example.com:9141"]] }
+                    labels:
+                      type: object
+                      required: [brokerium_cluster_id, brokerium_cluster, brokerium_node, brokerium_role, brokerium_kafka_node_id]
+                      properties:
+                        brokerium_cluster_id: { type: string }
+                        brokerium_cluster: { type: string, description: The name of the cluster. }
+                        brokerium_node: { type: string, description: The name of the node. }
+                        brokerium_role: { type: string, enum: [broker, controller, combined] }
+                        brokerium_kafka_node_id: { type: string, examples: ["101"] }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/version:
     get:
       tags: [system]
@@ -345,8 +382,9 @@ paths:
       summary: Monitoring of a cluster
       description: >-
         Brokerium Enterprise, feature `monitoring`. Role: viewer. Whether a Prometheus data source
-        is configured, the selector of the cluster, the profile of its exporters (detected and
-        cached for five minutes) and the panels the Monitoring tab can show.
+        is configured, the selector of the cluster, the JMX exporter that Brokerium runs on its
+        nodes, the profile of its exporters (detected and cached for five minutes) and the panels
+        the Monitoring tab can show.
       responses:
         "200":
           description: The monitoring of the cluster.
@@ -585,7 +623,7 @@ paths:
       description: >-
         Brokerium Enterprise, feature `configuration`. Role: operator. Like PUT for the stored
         configuration with these changes: a value sets a key, null removes it; null for a broker
-        removes all its values, null for a heap returns to the default.
+        removes all its values, null for a heap or for `logging` returns to the default.
       parameters: [{ $ref: "#/components/parameters/CSRF" }]
       requestBody:
         required: true
@@ -605,6 +643,10 @@ paths:
                     additionalProperties: { type: [string, "null"] }
                 brokerHeap: { type: [string, "null"] }
                 controllerHeap: { type: [string, "null"] }
+                logging:
+                  oneOf:
+                    - { $ref: "#/components/schemas/KafkaLogging" }
+                    - { type: "null" }
                 revision: { type: integer, format: int64 }
                 dryRun: { type: boolean }
       responses:
@@ -2591,6 +2633,16 @@ components:
           type: string
           description: Heap of brokers and combined nodes, such as `-Xms1g -Xmx1g`; empty for the default.
         controllerHeap: { type: string, description: Heap of controllers; empty for the default. }
+        logging:
+          description: >-
+            Limits of the Kafka application logs of the nodes Brokerium runs, 1 to 3650 days and 1
+            to 10000 files; null for the defaults of 7 days and 100 files. A change restarts the
+            nodes on Kafka 4 and rewrites the configuration of the nodes on Kafka 3, whose agents
+            apply it. Needs a cluster whose nodes all run on Brokerium; `bootstrap-cluster` does
+            not take it.
+          oneOf:
+            - { $ref: "#/components/schemas/KafkaLogging" }
+            - { type: "null" }
     ConfigurationKey:
       allOf:
         - { $ref: "#/components/schemas/CatalogKey" }
@@ -2632,6 +2684,7 @@ components:
         updatedBy: { type: string }
         updatedAt: { type: string, format: date-time }
         defaultHeaps: { $ref: "#/components/schemas/DefaultHeaps" }
+        defaultLogging: { $ref: "#/components/schemas/KafkaLogging" }
         sections: { type: array, items: { $ref: "#/components/schemas/ConfigurationSection" } }
         keys: { type: array, items: { $ref: "#/components/schemas/ConfigurationKey" } }
         brokers:
@@ -2653,6 +2706,11 @@ components:
               dataDir: { type: string, description: The Kafka data directory the agent reports. }
               logDirs: { type: string }
               metadataLogDir: { type: string }
+              logging:
+                description: >-
+                  The limits of the Kafka logs that the agent of the node applies; absent when Kafka
+                  keeps the logging configuration of its release (adopted nodes, agents before 0.5.0).
+                allOf: [{ $ref: "#/components/schemas/KafkaLogging" }]
         listeners:
           type: array
           items:
@@ -2853,7 +2911,7 @@ components:
           description: Port of the JMX exporter for the default selector; 0 means 9141.
     ClusterMonitoring:
       type: object
-      required: [source, selector, profile, panels, ranges]
+      required: [source, selector, exporter, profile, panels, ranges]
       properties:
         source:
           type: object
@@ -2872,10 +2930,16 @@ components:
               type: string
               description: >-
                 Matches the `instance` label host:port of the exporters on the brokers and on the
-                controllers whose endpoints the quorum reports.
+                controllers whose endpoints the quorum reports; on a cluster with the exporter of
+                Brokerium, the targets of `GET /metrics/targets` on the port it was installed with.
             exporterPort: { type: integer }
             updatedAt: { type: string, format: date-time }
             updatedBy: { type: string }
+        exporter:
+          description: Null when the cluster cannot be read.
+          oneOf:
+            - { $ref: "#/components/schemas/JMXExporter" }
+            - { type: "null" }
         profile:
           description: Null without a data source or selector.
           oneOf:
@@ -2887,6 +2951,31 @@ components:
         ranges:
           type: array
           items: { type: string, enum: ["1h", "6h", "24h", "7d"] }
+    JMXExporter:
+      type: object
+      description: The JMX exporter that Brokerium runs on the nodes of a cluster (`install-jmx-exporter`).
+      required: [installed, latest, targets]
+      properties:
+        installed: { type: boolean, description: Whether Brokerium runs the exporter on the cluster. }
+        version: { type: string, description: The release saved for the cluster. }
+        port: { type: integer }
+        bind: { type: string, enum: [all, node] }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: string }
+        latest: { type: string, description: The release that `install-jmx-exporter` installs. }
+        targets:
+          type: array
+          description: The nodes whose agents report the exporter installed.
+          items:
+            type: object
+            properties:
+              address: { type: string, description: Host and port that Prometheus scrapes. }
+              node: { type: string }
+              nodeId: { type: string }
+              role: { type: string, enum: [broker, controller, combined] }
+              kafkaNodeId: { type: integer, format: int32 }
+              version: { type: string }
+        unavailable: { type: string, description: Why Brokerium cannot install the exporter on the cluster. }
     MonitoringProfile:
       type: object
       required: [exporter, heapMetric, kraft, brokers, detectedAt]
@@ -3426,6 +3515,31 @@ components:
           properties:
             configuration: { $ref: "#/components/schemas/DesiredConfiguration" }
             revision: { type: integer, format: int64, description: The stored revision the configuration replaces. }
+        install-jmx-exporter:
+          type: object
+          description: >-
+            Brokerium Enterprise, feature `monitoring`. Installs the Prometheus JMX exporter on
+            every node Brokerium runs, controllers included: downloads the release pinned in the
+            server with its SHA-256 (from `BROKERIUM_KAFKA_MIRROR` first) and writes the profile of
+            the node (`kafka-kraft-3_0_0` or, for brokers on ZooKeeper, `kafka-2_0_0`), saves the
+            exporter of the cluster, restarts the nodes one at a time behind health gates with the
+            exporter in `KAFKA_OPTS`, controllers first, and removes other releases of the exporter.
+            Refuses clusters without nodes of Brokerium, agents before 0.5.0 and ports of the Kafka
+            listeners; adopted nodes and brokers on other hosts get no exporter. Running it again
+            changes the port or the bind. Audited as `cluster.jmx-exporter.install`.
+          properties:
+            port: { type: integer, minimum: 1, maximum: 65535, description: 0 or absent for 9141. }
+            bind:
+              type: string
+              enum: [all, node]
+              description: all (the default) listens on every address of the host, node on the advertised host of each node.
+        remove-jmx-exporter:
+          type: object
+          description: >-
+            Brokerium Enterprise, feature `monitoring`. Forgets the exporter of the cluster, so the
+            service discovery stops listing it, restarts the nodes one at a time behind health gates
+            without it and deletes the jar and the profile from them. Audited as
+            `cluster.jmx-exporter.remove`.
         copy-messages:
           description: >-
             Brokerium Enterprise, feature `message-tools`. Copies the selected records that exist at

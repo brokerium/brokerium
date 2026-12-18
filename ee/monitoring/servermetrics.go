@@ -19,6 +19,7 @@ import (
 	"github.com/brokerium/brokerium/internal/api"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/edition"
+	kafkanodes "github.com/brokerium/brokerium/internal/nodes"
 	"github.com/brokerium/brokerium/internal/store"
 	"github.com/brokerium/brokerium/internal/version"
 )
@@ -47,37 +48,47 @@ func (svc *Service) metricsToken() (token, source string, err error) {
 
 type metricsEndpoint struct{ svc *Service }
 
-// MetricsEndpoint returns the extension that serves GET /metrics.
+// MetricsEndpoint returns the extension that serves GET /metrics and the service discovery of the
+// exporters, GET /metrics/targets.
 func (svc *Service) MetricsEndpoint() api.Extension {
 	return metricsEndpoint{svc: svc}
 }
 
 func (e metricsEndpoint) Register(s *api.Server) {
 	s.Handle("GET /metrics", http.HandlerFunc(e.svc.serveMetrics))
+	s.Handle("GET /metrics/targets", http.HandlerFunc(e.svc.serveTargets))
 }
 
-// serveMetrics answers 404 without a token, 401 for a wrong one and 403 without a license that
-// covers monitoring, in this order, so that only clients with the token learn about the license.
-func (svc *Service) serveMetrics(w http.ResponseWriter, r *http.Request) {
+// authorize lets requests with the token of the metrics endpoint through. It answers 404 without
+// a token, 401 for a wrong one and 403 without a license that covers monitoring, in this order,
+// so that only clients with the token learn about the license.
+func (svc *Service) authorize(w http.ResponseWriter, r *http.Request) bool {
 	token, _, err := svc.metricsToken()
 	switch {
 	case err != nil:
-		svc.log.Warn("GET /metrics", "error", err)
+		svc.log.Warn(r.Method+" "+r.URL.Path, "error", err)
 		api.WriteError(w, http.StatusServiceUnavailable, "metrics_unavailable", "the token of the metrics endpoint cannot be read; see the server log")
-		return
+		return false
 	case token == "":
 		api.WriteError(w, http.StatusNotFound, "not_found", "not found")
-		return
+		return false
 	}
 	got, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	want, have := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(got))
 	if !bearer || subtle.ConstantTimeCompare(want[:], have[:]) != 1 {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="brokerium"`)
 		api.WriteError(w, http.StatusUnauthorized, "unauthenticated", "send the token of the metrics endpoint as a bearer token")
-		return
+		return false
 	}
 	if !edition.Allows(edition.Monitoring) {
 		api.WriteError(w, http.StatusForbidden, "license_required", edition.LicenseRequired(edition.Monitoring).Error())
+		return false
+	}
+	return true
+}
+
+func (svc *Service) serveMetrics(w http.ResponseWriter, r *http.Request) {
+	if !svc.authorize(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", exposition.ContentType)
@@ -237,4 +248,68 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// Labels of the targets of the service discovery.
+const (
+	LabelClusterID   = "brokerium_cluster_id"
+	LabelCluster     = "brokerium_cluster"
+	LabelNode        = "brokerium_node"
+	LabelRole        = "brokerium_role"
+	LabelKafkaNodeID = "brokerium_kafka_node_id"
+)
+
+// TargetGroup is a group of targets of the HTTP service discovery of Prometheus (http_sd_configs).
+type TargetGroup struct {
+	Targets []string          `json:"targets"`
+	Labels  map[string]string `json:"labels"`
+}
+
+// serveTargets lists the exporters that Brokerium runs for the HTTP service discovery of
+// Prometheus, behind the token of GET /metrics.
+func (svc *Service) serveTargets(w http.ResponseWriter, r *http.Request) {
+	if !svc.authorize(w, r) {
+		return
+	}
+	groups, err := svc.targetGroups(r.Context())
+	if err != nil {
+		svc.log.Warn("GET /metrics/targets", "error", err)
+		api.WriteError(w, http.StatusServiceUnavailable, "targets_unavailable", "the exporters cannot be listed now; see the server log")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	api.WriteJSON(w, http.StatusOK, groups)
+}
+
+// targetGroups returns a group for every node of every cluster that runs the exporter Brokerium
+// installed, labelled with its cluster, node and role.
+func (svc *Service) targetGroups(ctx context.Context) ([]TargetGroup, error) {
+	out := []TargetGroup{}
+	exporters, err := svc.store.ListJMXExporters(ctx)
+	if err != nil || len(exporters) == 0 {
+		return out, err
+	}
+	clusters, err := svc.store.ListClusters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := svc.store.ListNodes(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*store.Cluster, len(clusters))
+	for _, c := range clusters {
+		byID[c.ID] = c
+	}
+	for _, e := range exporters {
+		c, ok := byID[e.ClusterID]
+		if !ok {
+			continue
+		}
+		for _, t := range kafkanodes.ExporterTargets(c, list, e) {
+			out = append(out, TargetGroup{Targets: []string{t.Address}, Labels: map[string]string{LabelClusterID: c.ID,
+				LabelCluster: c.Name, LabelNode: t.Node, LabelRole: t.Role, LabelKafkaNodeID: strconv.Itoa(int(t.KafkaNodeID))}})
+		}
+	}
+	return out, nil
 }

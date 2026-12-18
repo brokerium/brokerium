@@ -77,6 +77,7 @@ personally.
 | Everything in this repository unless stated otherwise | PolyForm Shield License 1.0.0 |
 | `ee/` and `web/src/ee/` (Brokerium Enterprise) | [Brokerium Commercial License 1.1](ee/LICENSE) |
 | Third-party Go modules and npm packages of the dashboard | Their own licenses, listed with their full texts in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES); their notice files are reproduced in [NOTICE](NOTICE) |
+| `internal/jmxexporter/profiles/` (example configurations of the Prometheus JMX exporter) | Apache License 2.0 of the [Prometheus JMX exporter](https://github.com/prometheus/jmx_exporter), whose license and notice files are in the directory; [NOTICE](NOTICE) names the files and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) lists the project |
 | Container base images, including Apache Kafka in the lab node image | Their own licenses, kept inside the images (Apache Kafka: `LICENSE`, `NOTICE` and `licenses/` in `/opt/kafka`) |
 
 `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` ship in `/licenses` of every image and with every
@@ -87,6 +88,7 @@ Source files carry an SPDX header:
 ```text
 SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 SPDX-License-Identifier: LicenseRef-Brokerium-Commercial   (files in ee/ and web/src/ee/)
+SPDX-License-Identifier: Apache-2.0                        (files copied from Apache-2.0 projects)
 ```
 
 ## Trademarks

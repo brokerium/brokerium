@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/brokerium/brokerium/internal/nodes"
 	"github.com/brokerium/brokerium/internal/ops"
 	"github.com/brokerium/brokerium/internal/store"
 )
@@ -50,7 +51,7 @@ func (s *Service) stepSave(ctx context.Context, x *ops.Exec, raw json.RawMessage
 		return map[string]any{"revision": stored.Revision, "alreadySaved": true}, nil
 	}
 	cfg := &store.KafkaConfiguration{ClusterID: c.ID, Cluster: a.Configuration.Cluster, Brokers: a.Configuration.Brokers,
-		UpdatedBy: x.Op.CreatedBy}
+		Logging: a.Configuration.Logging, UpdatedBy: x.Op.CreatedBy}
 	settings := map[string]any{}
 	for key, heap := range map[string]string{"brokerHeap": a.Configuration.BrokerHeap, "controllerHeap": a.Configuration.ControllerHeap} {
 		if current, _ := c.Settings[key].(string); !sameHeap(current, heap) {
@@ -105,6 +106,9 @@ func changeDetail(operation string, from, to Desired, revision int64) map[string
 	if !sameHeap(from.ControllerHeap, to.ControllerHeap) {
 		out["controllerHeap"] = to.ControllerHeap
 	}
+	if !sameLogging(from.Logging, to.Logging) {
+		out["logging"] = nodes.LogLimits(&store.KafkaConfiguration{Logging: to.Logging})
+	}
 	return out
 }
 
@@ -127,7 +131,7 @@ func diffValues(from, to map[string]string) (map[string]string, []string) {
 
 func equalDesired(a, b Desired) bool {
 	return maps.Equal(a.Cluster, b.Cluster) && sameBrokers(a.Brokers, b.Brokers) && sameHeap(a.BrokerHeap, b.BrokerHeap) &&
-		sameHeap(a.ControllerHeap, b.ControllerHeap)
+		sameHeap(a.ControllerHeap, b.ControllerHeap) && sameLogging(a.Logging, b.Logging)
 }
 
 // stepAlter changes dynamic values for the whole cluster or for one broker.

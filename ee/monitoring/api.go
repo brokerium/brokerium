@@ -212,11 +212,12 @@ type SourceState struct {
 // ClusterMonitoring is the monitoring of a cluster: the source, its selector, the profile of its
 // exporters and the panels.
 type ClusterMonitoring struct {
-	Source   SourceState  `json:"source"`
-	Selector SelectorView `json:"selector"`
-	Profile  *Profile     `json:"profile"`
-	Panels   []Panel      `json:"panels"`
-	Ranges   []string     `json:"ranges"`
+	Source   SourceState   `json:"source"`
+	Selector SelectorView  `json:"selector"`
+	Exporter *ExporterView `json:"exporter"`
+	Profile  *Profile      `json:"profile"`
+	Panels   []Panel       `json:"panels"`
+	Ranges   []string      `json:"ranges"`
 }
 
 func (h *handlers) clusterMonitoring(ctx context.Context, clusterID string) (*ClusterMonitoring, error) {
@@ -225,6 +226,11 @@ func (h *handlers) clusterMonitoring(ctx context.Context, clusterID string) (*Cl
 		return nil, err
 	}
 	out := &ClusterMonitoring{Selector: sel, Ranges: Ranges(), Source: SourceState{Origin: OriginNone}}
+	if v, err := h.svc.clusters.View(ctx, clusterID, time.Minute); err == nil {
+		if out.Exporter, err = h.svc.exporterView(ctx, v); err != nil {
+			return nil, err
+		}
+	}
 	src, client, err := h.svc.clientFor(ctx)
 	if src != nil {
 		out.Source = SourceState{Configured: true, Origin: src.Origin}

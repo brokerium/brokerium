@@ -110,6 +110,8 @@ func (m *Manager) StepKinds() map[string]ops.StepFunc {
 		KindSyncBootstrap: m.stepSyncBootstrap,
 		KindRebalance:     m.stepRebalance,
 
+		KindInstallExporter:   m.stepInstallExporter,
+		KindCleanExporter:     m.stepCleanExporter,
 		KindSaveConfiguration: m.stepSaveConfiguration,
 
 		KindStrimziScale:    m.stepStrimziScale,
@@ -551,8 +553,18 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 			return nil, fmt.Errorf("writing the certificates of %s: %w", n.Name, err)
 		}
 	}
+	e, err := m.exporterOf(ctx, x.Cluster.ID)
+	if err != nil {
+		return nil, err
+	}
+	opts, exporter, err := exporterOpts(ctx, m.send, m.Cfg.KafkaMirror, e, a, n, host)
+	if err != nil {
+		return nil, err
+	}
+	limits := LogLimits(cfg)
 	// Agents before 0.5.0 ignore the limits of the log files and LOG_DIR.
-	wc := &agentv1.WriteConfig{Properties: props, HeapOpts: heap, Logging: boundedLogs, LogDir: dirs.logs}
+	wc := &agentv1.WriteConfig{Properties: props, HeapOpts: heap, KafkaOpts: opts, LogDir: dirs.logs,
+		Logging: &agentv1.KafkaLogging{MaxAgeDays: limits.MaxAgeDays, MaxFiles: limits.MaxFiles}}
 	if len(secret) > 0 {
 		if wc.SealedProperties, err = SealProperties(n, secret); err != nil {
 			return nil, err
@@ -572,8 +584,11 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if dirs.metadata != "" {
 		detail["metadataDir"] = dirs.metadata
 	}
+	if exporter != nil {
+		detail["jmxExporter"] = exporter
+	}
 	if RequireCapability(n, agentcaps.Logging) == nil {
-		detail["logFiles"] = fmt.Sprintf("rolled files kept %d days, at most %d per log", boundedLogs.GetMaxAgeDays(), boundedLogs.GetMaxFiles())
+		detail["logFiles"] = fmt.Sprintf("rolled files kept %d days, at most %d per log", limits.MaxAgeDays, limits.MaxFiles)
 	} else {
 		detail["logFiles"] = "the logging configuration of the Kafka release: the agent before 0.5.0 does not bound the log files"
 	}

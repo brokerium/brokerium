@@ -49,16 +49,48 @@ export interface MonitoringSelector {
   /** The selector the panels use: custom, else default. */
   effective: string;
   custom: string;
+  /** Matches the exporters that Brokerium installed, else the brokers and controllers on exporterPort. */
   default: string;
   exporterPort: number;
+  /** Set when the default follows the exporters that Brokerium installed, on their port. */
+  installed: boolean;
   updatedAt?: string;
   updatedBy?: string;
+}
+
+/** all listens on every address of the host, node on the address the node advertises. */
+export type ExporterBind = 'all' | 'node';
+
+/** A node whose agent reports the JMX exporter installed, as Prometheus scrapes it. */
+export interface ExporterTarget {
+  address: string;
+  node: string;
+  nodeId: string;
+  role: string;
+  kafkaNodeId: number;
+  version: string;
+}
+
+/** The JMX exporter that Brokerium runs on the nodes of a cluster. */
+export interface JmxExporter {
+  installed: boolean;
+  version?: string;
+  port?: number;
+  bind?: ExporterBind;
+  updatedAt?: string;
+  updatedBy?: string;
+  /** The release that install-jmx-exporter installs. */
+  latest: string;
+  targets: ExporterTarget[];
+  /** Why Brokerium cannot install the exporter on the cluster. */
+  unavailable?: string;
 }
 
 /** GET /clusters/{id}/monitoring */
 export interface ClusterMonitoring {
   source: { configured: boolean; origin: SourceOrigin; error?: string };
   selector: MonitoringSelector;
+  exporter: JmxExporter | null;
   profile: MonitoringProfile | null;
   panels: MonitoringPanel[];
   ranges: MonitoringRange[];

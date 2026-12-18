@@ -5,14 +5,20 @@ import { describe, expect, it } from 'vitest';
 import type { ConfigurationKey, DesiredConfiguration } from '../api/configuration';
 import {
   changedKeys,
+  changeKeyLabel,
+  changeKindLabel,
   currentSummary,
+  DEFAULT_LOG_LIMITS,
   defaultOf,
   desiredFromForm,
+  effectiveLogging,
   filterKeys,
   formatHeap,
   formFromDesired,
   heapError,
   keyAvailability,
+  loggingError,
+  loggingFromForm,
   parseHeap,
   planChanges,
   planRestarts,
@@ -39,7 +45,7 @@ function key(overrides: Partial<ConfigurationKey>): ConfigurationKey {
   };
 }
 
-const empty: DesiredConfiguration = { cluster: {}, brokers: {}, brokerHeap: '', controllerHeap: '' };
+const empty: DesiredConfiguration = { cluster: {}, brokers: {}, brokerHeap: '', controllerHeap: '', logging: null };
 
 describe('heap', () => {
   it('reads and writes heap options', () => {
@@ -71,6 +77,7 @@ describe('form', () => {
     brokers: { '101': { 'num.io.threads': '16' } },
     brokerHeap: '-Xms1g -Xmx1g',
     controllerHeap: '',
+    logging: null,
   };
 
   it('turns a configuration into a form and back', () => {
@@ -94,6 +101,51 @@ describe('form', () => {
     expect(changedKeys(desired, desired)).toEqual([]);
     const loaded = { ...desired, brokerHeap: '-Xmx1g -Xms1g' };
     expect(changedKeys(loaded, desiredFromForm(formFromDesired(loaded)))).toEqual([]);
+  });
+});
+
+describe('log limits', () => {
+  it('reads and writes the limits of the Kafka logs', () => {
+    const limited: DesiredConfiguration = { ...empty, logging: { maxAgeDays: 3, maxFiles: 24 } };
+    const form = formFromDesired(limited);
+    expect(form.logging).toEqual({ maxAgeDays: '3', maxFiles: '24' });
+    expect(desiredFromForm(form)).toEqual(limited);
+    expect(formFromDesired(empty).logging).toEqual({ maxAgeDays: '', maxFiles: '' });
+    expect(desiredFromForm(formFromDesired(empty)).logging).toBeNull();
+  });
+
+  it('fills an empty field with its default and drops the defaults', () => {
+    expect(loggingFromForm({ maxAgeDays: '3', maxFiles: '' })).toEqual({ maxAgeDays: 3, maxFiles: DEFAULT_LOG_LIMITS.maxFiles });
+    expect(loggingFromForm({ maxAgeDays: '', maxFiles: ' 24 ' })).toEqual({ maxAgeDays: 7, maxFiles: 24 });
+    expect(loggingFromForm({ maxAgeDays: '7', maxFiles: '100' })).toBeNull();
+    expect(effectiveLogging(null)).toEqual({ maxAgeDays: 7, maxFiles: 100 });
+  });
+
+  it('checks the limits like the agents', () => {
+    expect(loggingError({ maxAgeDays: '', maxFiles: '' })).toBeUndefined();
+    expect(loggingError({ maxAgeDays: '3650', maxFiles: '10000' })).toBeUndefined();
+    expect(loggingError({ maxAgeDays: '0', maxFiles: '' })).toMatch(/1 to 3650 days/);
+    expect(loggingError({ maxAgeDays: '1.5', maxFiles: '' })).toMatch(/1 to 3650 days/);
+    expect(loggingError({ maxAgeDays: '', maxFiles: '10001' })).toMatch(/1 to 10000 rolled files/);
+  });
+
+  it('compares the effective limits', () => {
+    const spelled = { ...empty, logging: { maxAgeDays: 7, maxFiles: 100 } };
+    expect(sameDesired(empty, spelled)).toBe(true);
+    expect(changedKeys(empty, { ...empty, logging: { maxAgeDays: 3, maxFiles: 100 } })).toEqual(['limits of the Kafka logs']);
+  });
+
+  it('reads the changes of the limits in a plan', () => {
+    const plan = {
+      summary: '',
+      warnings: [],
+      irreversible: false,
+      dataToMoveBytes: 0,
+      details: { changes: [{ key: 'logging.maxAgeDays', from: '7', to: '3', kind: 'logging', note: 'nodes on Kafka 4 restart' }] },
+    };
+    expect(planChanges(plan)).toEqual([{ key: 'logging.maxAgeDays', from: '7', to: '3', kind: 'logging', note: 'nodes on Kafka 4 restart' }]);
+    expect(changeKindLabel('logging')).toBe('log limits, restart on Kafka 4');
+    expect(changeKeyLabel('logging.maxFiles')).toBe('rolled files kept of each log');
   });
 });
 

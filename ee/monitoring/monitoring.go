@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -31,6 +33,12 @@ type Store interface {
 	SetClusterMonitoring(ctx context.Context, m *store.ClusterMonitoring) error
 	ListClusters(ctx context.Context) ([]*store.Cluster, error)
 	OperationsInStatus(ctx context.Context, statuses ...string) ([]*store.Operation, error)
+	ListNodes(ctx context.Context, clusterID string) ([]*store.Node, error)
+	GetJMXExporter(ctx context.Context, clusterID string) (*store.JMXExporter, error)
+	SetJMXExporter(ctx context.Context, e *store.JMXExporter) error
+	DeleteJMXExporter(ctx context.Context, clusterID string) error
+	ListJMXExporters(ctx context.Context) ([]*store.JMXExporter, error)
+	AddAudit(ctx context.Context, e store.AuditEntry) error
 }
 
 // Clusters gives the views of clusters; *cluster.Service is one.
@@ -148,12 +156,16 @@ func (svc *Service) forgetSource() {
 // SelectorView is how a cluster is found in Prometheus.
 type SelectorView struct {
 	// Effective is the selector the panels use: Custom, else Default.
-	Effective    string     `json:"effective"`
-	Custom       string     `json:"custom"`
-	Default      string     `json:"default"`
-	ExporterPort int        `json:"exporterPort"`
-	UpdatedAt    *time.Time `json:"updatedAt,omitempty"`
-	UpdatedBy    string     `json:"updatedBy,omitempty"`
+	Effective string `json:"effective"`
+	Custom    string `json:"custom"`
+	// Default matches the exporters that Brokerium installed, else the brokers and controllers on
+	// ExporterPort.
+	Default      string `json:"default"`
+	ExporterPort int    `json:"exporterPort"`
+	// Installed is set when Default follows the exporters that Brokerium installed, on their port.
+	Installed bool       `json:"installed"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	UpdatedBy string     `json:"updatedBy,omitempty"`
 }
 
 // targetOf returns the selector of a cluster and the names of its nodes.
@@ -178,6 +190,23 @@ func (svc *Service) targetOf(ctx context.Context, clusterID string) (target, Sel
 	}
 	n := clusterNodes(v)
 	sel.Default = defaultSelector(n.hosts, sel.ExporterPort)
+	e, targets, _, err := svc.exporterOf(ctx, v)
+	if err != nil {
+		return target{}, sel, err
+	}
+	if e != nil {
+		sel.ExporterPort, sel.Installed = e.Port, true
+		addresses := make([]string, 0, len(targets))
+		for _, t := range targets {
+			addresses = append(addresses, t.Address)
+			if host, _, err := net.SplitHostPort(t.Address); err == nil {
+				n.names[host] = exporterRole(t.Role) + " " + strconv.Itoa(int(t.KafkaNodeID))
+			}
+		}
+		if len(addresses) > 0 {
+			sel.Default = instanceSelector(addresses)
+		}
+	}
 	sel.Effective = sel.Default
 	if sel.Custom != "" {
 		sel.Effective = sel.Custom
