@@ -329,8 +329,9 @@ message NodeStatus {
   NodePaths paths = 16;
   // Disk use of every data directory and of the metadata directory.
   repeated DirectoryUsage directories = 17;
-  // Facts about the host, in the hello and about every five minutes when the agent read them
-  // again; other reports leave them out.
+  // Facts about the host, in the hello and in the first report after the agent read them again:
+  // every five minutes and after Kafka was installed, started, stopped or wiped. Other reports
+  // leave them out.
   HostFacts host_facts = 18;
   // Artifacts the agent installed.
   repeated InstalledArtifact artifacts = 19;

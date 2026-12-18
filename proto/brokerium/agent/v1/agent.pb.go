@@ -2152,8 +2152,9 @@ type NodeStatus struct {
 	Paths *NodePaths `protobuf:"bytes,16,opt,name=paths,proto3" json:"paths,omitempty"`
 	// Disk use of every data directory and of the metadata directory.
 	Directories []*DirectoryUsage `protobuf:"bytes,17,rep,name=directories,proto3" json:"directories,omitempty"`
-	// Facts about the host, in the hello and about every five minutes when the agent read them
-	// again; other reports leave them out.
+	// Facts about the host, in the hello and in the first report after the agent read them again:
+	// every five minutes and after Kafka was installed, started, stopped or wiped. Other reports
+	// leave them out.
 	HostFacts *HostFacts `protobuf:"bytes,18,opt,name=host_facts,json=hostFacts,proto3" json:"host_facts,omitempty"`
 	// Artifacts the agent installed.
 	Artifacts []*InstalledArtifact `protobuf:"bytes,19,rep,name=artifacts,proto3" json:"artifacts,omitempty"`

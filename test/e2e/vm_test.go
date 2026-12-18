@@ -351,6 +351,7 @@ func TestAgentVMs(t *testing.T) {
 	}
 
 	// The agent restarts Kafka through sudo; Kafka then runs from the static unit of the installer.
+	restartedMs := time.Now().UnixMilli()
 	op = c.run(id, name, "rolling-restart", map[string]any{}, 15*time.Minute)
 	t.Logf("rolling restart on the hosts: %s", op.Summary)
 	var restarted []string
@@ -363,6 +364,11 @@ func TestAgentVMs(t *testing.T) {
 		t.Errorf("restarts %v, want the combined node first", restarted)
 	}
 	waitView(t, c, id, 3*time.Minute, "a healthy cluster after the rolling restart", healthy)
+	// The agents read the host facts again after the restart, with the limits of the new Kafka
+	// process once its JVM runs.
+	waitNodes(t, c, cluster, "host facts of the restarted Kafka processes", func(n agentHost) bool {
+		return n.HostFacts != nil && n.HostFacts.CollectedMs > restartedMs && n.HostFacts.KafkaOpenFiles == 1000000
+	})
 	for _, host := range cluster {
 		pid := hostOutput(t, host, "systemctl", "show", "-p", "MainPID", "--value", "brokerium-kafka.service")
 		if umask := hostOutput(t, host, "sh", "-c", "sed -n 's/^Umask:\\t//p' /proc/"+pid+"/status"); umask != "0007" {
