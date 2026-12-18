@@ -177,6 +177,39 @@ voter a new directory id. A cluster outgrows its combined nodes this way:
 Adopted nodes ([adopting running nodes](install.md#adopting-running-nodes)) with
 `process.roles=broker,controller` become combined nodes.
 
+## Kafka settings of clusters that Brokerium creates
+
+Brokerium writes the `server.properties` of the nodes of agent and Docker clusters. Besides the
+keys it derives from the cluster (node ids, roles, the quorum, listeners, data directories, racks
+and the authorizer) it sets these values; Kafka applies its own defaults to every other key:
+
+| Keys | Agent clusters | Docker clusters |
+| --- | --- | --- |
+| `default.replication.factor`, `offsets.topic.replication.factor`, `transaction.state.log.replication.factor`, `share.coordinator.state.topic.replication.factor` | 3, or the number of brokers when it is smaller | the same |
+| `min.insync.replicas`, `transaction.state.log.min.isr`, `share.coordinator.state.topic.min.isr` | 2, or 1 with one broker | the same |
+| `auto.create.topics.enable` | `false` | `false` |
+| `num.partitions` | the default of Kafka (1) | 6 |
+| `group.initial.rebalance.delay.ms` | the default of Kafka (3000) | 0 |
+| `log.segment.bytes` | the default of Kafka (1 GiB) | 16 MiB |
+| Heap of brokers and combined nodes | `-Xmx1g -Xms1g` | `-Xmx512m -Xms512m` |
+| Heap of controllers | `-Xmx1g -Xms1g` | `-Xmx384m -Xms384m` |
+
+The replication factor and the minimum of in-sync replicas follow from the number of brokers when
+the cluster is created and are kept in its settings (`replicationFactor`, `minIsr`), like the heaps
+(`brokerHeap`, `controllerHeap`). The values of the Docker column keep lab clusters small and fast.
+With Brokerium Enterprise, the [Configuration](configuration.md) tab shows these defaults and
+changes any of them; the Community edition keeps writing a configuration set there.
+
+Up to 0.4.0, agent clusters got the values of the lab too: 6 partitions for new topics, no initial
+rebalance delay, 16 MiB segments and a heap of 512 MB (384 MB for controllers). From 0.5.0 new
+agent clusters get the defaults of Kafka for these keys and the 1 GB heap of
+`kafka-server-start.sh`. Agent clusters created before keep what they run with: the upgrade writes
+`num.partitions=6`, `group.initial.rebalance.delay.ms=0` and `log.segment.bytes=16777216` into the
+configuration of every agent cluster with nodes and keeps the lab heaps in its settings, so its
+next restart changes nothing. Docker clusters keep their values, and the reliability values do not
+change for any cluster. To move an older agent cluster to the defaults of Kafka, remove these
+values in the Configuration tab, which plans a rolling restart.
+
 ## Amazon MSK
 
 - Bootstrap servers: the IAM endpoint (port 9098), protocol `SASL_SSL`, mechanism `AWS_MSK_IAM`,

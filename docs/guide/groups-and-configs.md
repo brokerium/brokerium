@@ -69,3 +69,8 @@ message of Kafka. Kafka also stores keys it does not know, so the dialog warns a
 brokers do not list. Changes are recorded in the audit log as `broker.default-configs`, without the
 values of sensitive keys. The API is `GET` and `PATCH /api/v1/clusters/{id}/brokers/default/configs`;
 `dryRun` stops after the validation.
+
+The [Configuration](configuration.md) tab keeps cluster-wide values in the configuration of the
+cluster instead, next to its static keys and with the defaults of the release. A value set here
+stays until the configuration sets its key; applying the configuration then sets the key to the
+configured value.
