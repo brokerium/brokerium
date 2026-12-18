@@ -206,8 +206,8 @@ func (m *Manager) prepareListeners(ctx context.Context, x *ops.Exec, c *store.Cl
 // of the inter-broker listener. It returns them as user and mechanism.
 func ensureScram(ctx context.Context, cl *kafka.Client, ls Listeners, mat *SecurityMaterial) ([]string, error) {
 	want := map[string][]string{}
-	for _, mech := range ls.scramMechanisms() {
-		want[AdminUser] = append(want[AdminUser], mech)
+	if mechs := ls.scramMechanisms(); len(mechs) > 0 {
+		want[AdminUser] = mechs
 	}
 	if ib := ls.interBroker(); ib.sasl() && ib.mechanism() != MechanismPlain {
 		want[BrokerUser] = []string{ib.mechanism()}
