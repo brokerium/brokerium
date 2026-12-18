@@ -6,6 +6,86 @@ All notable changes to Brokerium are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+The mode and version of every broker and clusters based on ZooKeeper, and the first new features
+of Brokerium Enterprise: problems with planned fixes, and monitoring with metrics from
+Prometheus.
+
+### Added
+
+- The mode and version of every broker
+  ([ADR 0022](docs/adr/0022-kafka-versions-and-modes.md)). Every snapshot asks each broker for
+  its API versions, which give the Kafka release (`3.5`, `3.4 to 3.5`, `4.4 or later`) and
+  whether it runs on ZooKeeper; agents report the exact version of the Kafka process they run.
+  The cluster header and the overview show the mode (`kraft`, `zookeeper` or `migration`), the
+  **Brokers** tab the version of every broker with a warning for mixed versions, and the
+  **Overview** tab of ZooKeeper-based clusters their controller, `inter.broker.protocol.version`
+  and ZooKeeper. The API returns the mode, the versions and `mixedVersions`.
+- Clusters based on ZooKeeper from Apache Kafka 3.5 can be registered: topics, messages, consumer
+  groups, ACLs, health and partition moves work as on other clusters. Brokerium offers only the
+  operations the mode and the versions of a cluster support: quorum, controller, unregistration,
+  finalization, cordoning and node operations need KRaft, cordoning and `drain-broker` Kafka 4.3
+  on every broker, and `migrate-quorum` Kafka 4.1.
+- The health findings `mixed_versions` (info) and `unsupported_version` (warning, before Kafka
+  3.5). The levels 1 to 6 of `metadata.version` have names.
+- Brokerium Enterprise: problems ([ADR 0023](docs/adr/0023-problems.md), feature `problems`).
+  Rules evaluated after every snapshot, on KRaft and on ZooKeeper-based clusters, find
+  replication factors below or equal to `min.insync.replicas`, single replicas, internal topics
+  with too few replicas or a weak configuration, skewed replicas and data, brokers without
+  replicas, agents not seen for a day, configurations and releases that differ between brokers,
+  `metadata.version` or `inter.broker.protocol.version` behind the release of the brokers, and
+  listeners that accept clients without authentication or PLAIN passwords in clear text. The
+  **Problems** tab explains every finding and opens its fix in the operation planner; findings
+  can be acknowledged and muted, and the overview counts them. New operations fix them:
+  `change-replication-factor` (also of internal topics, by racks and throttled),
+  `alter-topic-configs` and `align-broker-configs`. The
+  [problems guide](docs/guide/problems.md) lists the codes, severities and thresholds.
+- Brokerium Enterprise: monitoring
+  ([ADR 0024](docs/adr/0024-monitoring-through-prometheus.md), feature `monitoring`). The
+  **Monitoring** tab charts the cluster, its brokers and its busiest topics from your Prometheus
+  with the metrics of the JMX exporter; the server runs fixed queries, and the browser never
+  contacts Prometheus. Admins set the Prometheus on the new **Monitoring** page or with
+  `BROKERIUM_PROMETHEUS_*` and adjust the selector of each cluster. Without Prometheus the tab
+  shows the rates and disk usage Brokerium samples. `GET /metrics` exposes the health,
+  reachability, partitions at risk, disk usage, rates, consumer group lag, active operations and
+  problems of all clusters to your Prometheus, with the bearer token of `BROKERIUM_METRICS_TOKEN`.
+  The Helm chart has `monitoring.prometheus.*`, `metrics.*` and an optional ServiceMonitor. See
+  the [monitoring guide](docs/guide/monitoring.md).
+- The lab has the ZooKeeper-based clusters `delta` (Kafka 3.5.2) and `epsilon` (Kafka 3.9.2).
+
+### Changed
+
+- The health gates of operations stop on fenced or offline brokers, except the broker that
+  `replace-broker` replaces, and on ZooKeeper-based clusters without a controller. Before a data
+  move they stop when a broker that receives replicas has a full disk (90%); brokers that only
+  lose replicas can be drained while full, and restarts, upgrades and quorum changes ignore
+  disks. The rebalance of `add-broker` runs the steps of a planned rebalance.
+- `bootstrap-cluster` and the creation forms take Kafka 4.2.0 or later.
+
+### Fixed
+
+- Share groups on brokers before Kafka 3.8: these brokers ignore the type filter of ListGroups,
+  so every group was listed as a share group and its details failed on Kafka 3.5.
+- ZooKeeper-based clusters no longer report `quorum_unknown` and `partial_snapshot`; their
+  controller comes from Metadata, and `no_controller` is critical.
+
+### Security
+
+- Brokerium is built with Go 1.27.5, which fixes GO-2026-7037, GO-2026-7038, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052 in the standard library, and with
+  `golang.org/x/net` 0.64.0, which fixes GO-2026-7051.
+
+### Upgrading
+
+- Update the server; agents of 0.3.2 need no update. The server adds the tables of monitoring
+  and problems to its database when it starts, in both editions.
+- Operations stop at their health gate while a broker is fenced or offline. Bring the broker back
+  or replace it with `replace-broker`.
+- Plans of `bootstrap-cluster` for a Kafka release before 4.2.0 fail with `400 plan_failed`.
+- Monitoring and `GET /metrics` are part of Enterprise. The Community server ignores
+  `BROKERIUM_PROMETHEUS_*` and `BROKERIUM_METRICS_TOKEN` with a warning.
+
 ## [0.3.2] - 2026-11-20
 
 Fixes from clusters on real hosts, the removal of agents of deleted nodes, the licenses of every
@@ -352,7 +432,9 @@ First public alpha. Every lab scenario of the roadmap runs as an automated end-t
 - The Helm chart installs from a checkout; it is not published to a chart repository yet.
 - Agent certificates are valid for one year and are not renewed automatically yet.
 
-[Unreleased]: https://github.com/brokerium/brokerium/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/brokerium/brokerium/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/brokerium/brokerium/releases/tag/v0.4.0
+[0.3.2]: https://github.com/brokerium/brokerium/releases/tag/v0.3.2
 [0.3.1]: https://github.com/brokerium/brokerium/releases/tag/v0.3.1
 [0.3.0]: https://github.com/brokerium/brokerium/releases/tag/v0.3.0
 [0.2.1]: https://github.com/brokerium/brokerium/releases/tag/v0.2.1
