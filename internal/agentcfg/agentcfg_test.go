@@ -3,6 +3,7 @@
 package agentcfg
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -137,6 +138,84 @@ func TestValidateLayout(t *testing.T) {
 			err := ValidateLayout(tt.data, tt.metadata, tt.logs)
 			if (tt.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.want)) {
 				t.Fatalf("ValidateLayout = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestHostPathsClean(t *testing.T) {
+	t.Parallel()
+	got := HostPaths{DataDirs: []string{" /data/1/ ", "", "/data/2//"}, MetadataDir: "/meta/", LogDir: " /logs", KafkaDir: "//"}.Clean()
+	want := HostPaths{DataDirs: []string{"/data/1", "/data/2"}, MetadataDir: "/meta", LogDir: "/logs", KafkaDir: "/"}
+	if !slices.Equal(got.DataDirs, want.DataDirs) || got.MetadataDir != want.MetadataDir || got.LogDir != want.LogDir ||
+		got.KafkaDir != want.KafkaDir {
+		t.Fatalf("Clean = %+v, want %+v", got, want)
+	}
+	if !(HostPaths{DataDirs: []string{""}}).Clean().Empty() || got.Empty() {
+		t.Error("Empty")
+	}
+}
+
+func TestHostPathsVariables(t *testing.T) {
+	t.Parallel()
+	got := HostPaths{DataDirs: []string{"/data/1", "/data/2"}, LogDir: "/var/log/kafka"}.Variables()
+	want := []string{"BROKERIUM_AGENT_KAFKA_DATA_DIRS=/data/1,/data/2", "BROKERIUM_AGENT_KAFKA_LOG_DIR=/var/log/kafka"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Variables = %q, want %q", got, want)
+	}
+	if v := (HostPaths{}).Variables(); len(v) != 0 {
+		t.Errorf("no directories: %q", v)
+	}
+}
+
+func TestHostLayoutCheck(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Name  string
+		Paths HostPaths
+		Want  string
+	}{
+		{"the defaults", HostPaths{}, ""},
+		{"JBOD with every directory", HostPaths{DataDirs: []string{"/data/1", "/data/2"}, MetadataDir: "/meta/kafka",
+			LogDir: "/var/log/kafka", KafkaDir: "/opt/kafka-releases"}, ""},
+		{"the metadata directory in a data directory", HostPaths{DataDirs: []string{"/data/1", "/data/2"}, MetadataDir: "/data/2"}, ""},
+		{"trailing slashes", HostPaths{DataDirs: []string{"/data/1/"}, LogDir: "/var/log/kafka/"}, ""},
+		{"a log directory entry of the agent state", HostPaths{LogDir: "/var/lib/brokerium-agent/kafka-logs"}, ""},
+		{"a relative data directory", HostPaths{DataDirs: []string{"data"}}, "data directory"},
+		{"a parent part", HostPaths{DataDirs: []string{"/data/../etc"}}, "data directory"},
+		{"a space", HostPaths{LogDir: "/kafka logs"}, "log directory"},
+		{"the root", HostPaths{KafkaDir: "/"}, "the Kafka directory"},
+		{"the same data directory twice", HostPaths{DataDirs: []string{"/data/1", "/data/1"}}, "data directories"},
+		{"nested data directories", HostPaths{DataDirs: []string{"/data", "/data/2"}}, "data directories /data and /data/2 overlap"},
+		{"the metadata directory inside a data directory", HostPaths{DataDirs: []string{"/data"}, MetadataDir: "/data/meta"},
+			"the metadata directory /data/meta overlaps"},
+		{"the log directory inside a data directory", HostPaths{DataDirs: []string{"/data"}, LogDir: "/data/logs"},
+			"the log directory /data/logs overlaps"},
+		{"the log directory in the metadata directory", HostPaths{MetadataDir: "/meta", LogDir: "/meta/logs"},
+			"the log directory /meta/logs overlaps"},
+		{"the releases inside a data directory", HostPaths{DataDirs: []string{"/data"}, KafkaDir: "/data/kafka"},
+			"the Kafka directory /data/kafka overlaps"},
+		{"a data directory inside the releases", HostPaths{DataDirs: []string{"/opt/brokerium/kafka/data"}},
+			"the Kafka directory /opt/brokerium/kafka overlaps"},
+		{"the releases around the log directory", HostPaths{LogDir: "/srv/kafka/logs", KafkaDir: "/srv/kafka"},
+			"the log directory /srv/kafka/logs and the Kafka directory /srv/kafka overlap"},
+		{"data in the agent state", HostPaths{DataDirs: []string{"/var/lib/brokerium-agent/data"}},
+			"the Kafka data in /var/lib/brokerium-agent/data must be outside"},
+		{"the metadata directory in the agent state", HostPaths{MetadataDir: "/var/lib/brokerium-agent/meta"},
+			"the Kafka data in /var/lib/brokerium-agent/meta must be outside"},
+		{"the releases in the agent state", HostPaths{KafkaDir: "/var/lib/brokerium-agent/kafka-releases"},
+			"the Kafka directory /var/lib/brokerium-agent/kafka-releases must be outside"},
+		{"a nested log directory in the agent state", HostPaths{LogDir: "/var/lib/brokerium-agent/logs/kafka"},
+			"a log directory in /var/lib/brokerium-agent must be one of its entries"},
+		{"the agent state as the log directory", HostPaths{LogDir: "/var/lib/brokerium-agent"},
+			"a log directory in /var/lib/brokerium-agent must be one of its entries"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			t.Parallel()
+			err := AgentHost.Check(tt.Paths)
+			if (tt.Want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.Want)) {
+				t.Fatalf("Check = %v, want %q", err, tt.Want)
 			}
 		})
 	}

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/brokerium/brokerium/internal/agentcfg"
 )
 
 // installTools stand in for the tools the install script runs as root: the accounts exist, sudo
@@ -293,6 +295,96 @@ func TestInstallScriptRefusesDirectories(t *testing.T) {
 			}
 			if _, err := os.Stat(h.layout.EnvFile); !os.IsNotExist(err) {
 				t.Errorf("the environment file was written: %v", err)
+			}
+		})
+	}
+}
+
+// TestInstallScriptChecksDirectoriesLikeAgentcfg runs directories through the install script and
+// through agentcfg, which checks those of the Add node dialog: both accept them, or both refuse
+// them for the same reason.
+func TestInstallScriptChecksDirectoriesLikeAgentcfg(t *testing.T) {
+	t.Parallel()
+	shell := installShells(t)[0]
+	tests := []struct {
+		name  string
+		paths func(h *installHost) agentcfg.HostPaths
+		// want is part of both errors; empty when both accept the directories.
+		want string
+	}{
+		{"the defaults", func(*installHost) agentcfg.HostPaths { return agentcfg.HostPaths{} }, ""},
+		{"JBOD with every directory", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data/1"), h.path("data/2")}, MetadataDir: h.path("meta"),
+				LogDir: h.path("logs"), KafkaDir: h.path("releases")}
+		}, ""},
+		{"the metadata directory in a data directory", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data/1"), h.path("data/2")}, MetadataDir: h.path("data/2")}
+		}, ""},
+		{"trailing slashes", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data") + "/"}, LogDir: h.path("logs") + "//"}
+		}, ""},
+		{"a log directory entry of the agent state", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{LogDir: h.layout.StateDir + "/kafka-logs"}
+		}, ""},
+		{"a relative data directory", func(*installHost) agentcfg.HostPaths { return agentcfg.HostPaths{DataDirs: []string{"data"}} },
+			"data directory"},
+		{"a parent part", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data") + "/../etc"}}
+		}, "data directory"},
+		{"a space", func(h *installHost) agentcfg.HostPaths { return agentcfg.HostPaths{LogDir: h.path("kafka logs")} },
+			"log directory"},
+		{"the root as the Kafka directory", func(*installHost) agentcfg.HostPaths { return agentcfg.HostPaths{KafkaDir: "/"} },
+			"Kafka directory"},
+		{"the same data directory twice", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data"), h.path("data")}}
+		}, "overlap"},
+		{"nested data directories", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data"), h.path("data/2")}}
+		}, "overlap"},
+		{"the metadata directory inside a data directory", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data")}, MetadataDir: h.path("data/meta")}
+		}, "overlap"},
+		{"the log directory inside a data directory", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data")}, LogDir: h.path("data/logs")}
+		}, "overlap"},
+		{"the releases inside a data directory", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.path("data")}, KafkaDir: h.path("data/kafka")}
+		}, "overlap"},
+		{"a data directory inside the default releases", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.layout.KafkaDir + "/data"}}
+		}, "overlap"},
+		{"the releases around the log directory", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{LogDir: h.path("srv/kafka/logs"), KafkaDir: h.path("srv/kafka")}
+		}, "overlap"},
+		{"data in the agent state", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{DataDirs: []string{h.layout.StateDir + "/data"}}
+		}, "must be outside"},
+		{"the releases in the agent state", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{KafkaDir: h.layout.StateDir + "/releases"}
+		}, "must be outside"},
+		{"a nested log directory in the agent state", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{LogDir: h.layout.StateDir + "/logs/kafka"}
+		}, "must be one of its entries"},
+		{"the agent state as the log directory", func(h *installHost) agentcfg.HostPaths {
+			return agentcfg.HostPaths{LogDir: h.layout.StateDir}
+		}, "must be one of its entries"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newInstallHost(t, shell)
+			l := h.layout
+			paths := tt.paths(h).Clean()
+			checked := agentcfg.HostLayout{StateDir: l.StateDir, DataDir: l.DataDir, LogDir: l.StateDir + "/" + l.LogDir,
+				KafkaDir: l.KafkaDir}.Check(paths)
+			code, out := h.install(t, paths.Variables()...)
+			switch {
+			case tt.want == "" && (checked != nil || code != 0):
+				t.Fatalf("agentcfg: %v; the script exited with %d:\n%s", checked, code, out)
+			case tt.want != "" && (checked == nil || !strings.Contains(checked.Error(), tt.want)):
+				t.Fatalf("agentcfg: %v, want an error with %q", checked, tt.want)
+			case tt.want != "" && (code != 1 || !strings.Contains(out, tt.want)):
+				t.Fatalf("the script exited with %d, want 1 with %q:\n%s", code, tt.want, out)
 			}
 		})
 	}

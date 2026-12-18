@@ -8,6 +8,7 @@
 package agentcfg
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/brokerium/brokerium/internal/agenthost"
 )
 
 var (
@@ -154,6 +157,107 @@ func ValidateLayout(dataDirs []string, metadataDir, logDir string) error {
 		if inside(logDir, d) || inside(d, logDir) {
 			return fmt.Errorf("the log directory %s overlaps the Kafka data in %s", logDir, d)
 		}
+	}
+	return nil
+}
+
+// HostPaths are the Kafka directories that the install script of a host takes as
+// BROKERIUM_AGENT_KAFKA_DATA_DIRS, BROKERIUM_AGENT_KAFKA_METADATA_DIR, BROKERIUM_AGENT_KAFKA_LOG_DIR
+// and BROKERIUM_AGENT_KAFKA_DIR; empty ones keep what the host has or the defaults.
+type HostPaths struct {
+	DataDirs    []string `json:"dataDirs,omitempty"`
+	MetadataDir string   `json:"metadataDir,omitempty"`
+	LogDir      string   `json:"logDir,omitempty"`
+	KafkaDir    string   `json:"kafkaDir,omitempty"`
+}
+
+// Empty reports whether p sets no directory.
+func (p HostPaths) Empty() bool {
+	return len(p.DataDirs) == 0 && p.MetadataDir == "" && p.LogDir == "" && p.KafkaDir == ""
+}
+
+// Clean returns p as the install script reads it: without the spaces around directories, empty
+// data directories and trailing slashes.
+func (p HostPaths) Clean() HostPaths {
+	out := HostPaths{MetadataDir: trimDir(p.MetadataDir), LogDir: trimDir(p.LogDir), KafkaDir: trimDir(p.KafkaDir)}
+	for _, d := range p.DataDirs {
+		if d = trimDir(d); d != "" {
+			out.DataDirs = append(out.DataDirs, d)
+		}
+	}
+	return out
+}
+
+func trimDir(dir string) string {
+	dir = strings.TrimSpace(dir)
+	for len(dir) > 1 && strings.HasSuffix(dir, "/") {
+		dir = dir[:len(dir)-1]
+	}
+	return dir
+}
+
+// Variables are the variables of the install script that set the directories of p.
+func (p HostPaths) Variables() []string {
+	var out []string
+	for _, v := range []struct{ name, value string }{
+		{"BROKERIUM_AGENT_KAFKA_DATA_DIRS", strings.Join(p.DataDirs, ",")},
+		{"BROKERIUM_AGENT_KAFKA_METADATA_DIR", p.MetadataDir},
+		{"BROKERIUM_AGENT_KAFKA_LOG_DIR", p.LogDir},
+		{"BROKERIUM_AGENT_KAFKA_DIR", p.KafkaDir},
+	} {
+		if v.value != "" {
+			out = append(out, v.name+"="+v.value)
+		}
+	}
+	return out
+}
+
+// HostLayout is where a host keeps the state of its agent and the Kafka directories that the
+// install script uses when none are given.
+type HostLayout struct {
+	StateDir, DataDir, LogDir, KafkaDir string
+}
+
+// AgentHost is the layout of the hosts that the install script sets up.
+var AgentHost = HostLayout{StateDir: agenthost.StateDir, DataDir: agenthost.DataDir,
+	LogDir: agenthost.StateDir + "/" + agenthost.LogDir, KafkaDir: agenthost.KafkaDir}
+
+// Check checks the directories of a host as the install script does before it changes anything,
+// with the defaults of l for those p leaves empty: the rules of ValidateLayout, a Kafka directory
+// apart from the data and the log directory, data and Kafka directories outside the agent state,
+// and a log directory in it only as one of its entries.
+func (l HostLayout) Check(p HostPaths) error {
+	p = p.Clean()
+	data := p.DataDirs
+	if len(data) == 0 {
+		data = []string{l.DataDir}
+	}
+	logs, kafka := cmp.Or(p.LogDir, l.LogDir), cmp.Or(p.KafkaDir, l.KafkaDir)
+	if err := ValidateLayout(data, p.MetadataDir, logs); err != nil {
+		return err
+	}
+	if err := ValidateDir(kafka); err != nil {
+		return fmt.Errorf("the Kafka %w", err)
+	}
+	storage := data
+	if p.MetadataDir != "" && !slices.Contains(data, p.MetadataDir) {
+		storage = append(slices.Clone(data), p.MetadataDir)
+	}
+	for _, d := range storage {
+		switch {
+		case inside(kafka, d) || inside(d, kafka):
+			return fmt.Errorf("the Kafka directory %s overlaps the Kafka data in %s", kafka, d)
+		case inside(d, l.StateDir):
+			return fmt.Errorf("the Kafka data in %s must be outside %s, which belongs to the agent", d, l.StateDir)
+		}
+	}
+	switch rest, inState := strings.CutPrefix(logs, l.StateDir+"/"); {
+	case inside(logs, kafka) || inside(kafka, logs):
+		return fmt.Errorf("the log directory %s and the Kafka directory %s overlap", logs, kafka)
+	case inside(kafka, l.StateDir):
+		return fmt.Errorf("the Kafka directory %s must be outside %s, which belongs to the agent", kafka, l.StateDir)
+	case logs == l.StateDir || (inState && strings.Contains(rest, "/")):
+		return fmt.Errorf("a log directory in %s must be one of its entries, such as %s", l.StateDir, l.LogDir)
 	}
 	return nil
 }
