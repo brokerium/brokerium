@@ -9,21 +9,21 @@ files.
 make notices generates this file from the dependencies of the repository.
 
 Go modules
-  Go standard library go1.27.4: BSD-3-Clause
-  github.com/aws/aws-sdk-go-v2 v1.48.0: Apache-2.0 AND BSD-3-Clause
-  github.com/aws/aws-sdk-go-v2/config v1.33.18: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/credentials v1.21.0: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.9: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.12: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.12: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.25: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.12: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/service/signin v1.13.1: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/service/sso v1.39.5: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.5: Apache-2.0
-  github.com/aws/aws-sdk-go-v2/service/sts v1.52.0: Apache-2.0
-  github.com/aws/smithy-go v1.28.9: Apache-2.0 AND BSD-3-Clause
+  Go standard library go1.27.5: BSD-3-Clause
+  github.com/aws/aws-sdk-go-v2 v1.48.2: Apache-2.0 AND BSD-3-Clause
+  github.com/aws/aws-sdk-go-v2/config v1.33.23: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/credentials v1.21.5: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.11: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.14: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.14: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.14: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.14: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/service/signin v1.14.2: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/service/sso v1.39.7: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.7: Apache-2.0
+  github.com/aws/aws-sdk-go-v2/service/sts v1.53.2: Apache-2.0
+  github.com/aws/smithy-go v1.28.11: Apache-2.0 AND BSD-3-Clause
   github.com/jackc/pgpassfile v1.0.0: MIT
   github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761: MIT
   github.com/jackc/pgx/v5 v5.13.0: MIT
@@ -32,9 +32,9 @@ Go modules
   github.com/pierrec/lz4/v4 v4.1.33: BSD-3-Clause
   github.com/twmb/franz-go v1.22.3: BSD-3-Clause
   github.com/twmb/franz-go/pkg/kadm v1.20.0: BSD-3-Clause
-  github.com/twmb/franz-go/pkg/kmsg v1.15.1: BSD-3-Clause
-  golang.org/x/crypto v0.59.0: BSD-3-Clause
-  golang.org/x/net v0.62.0: BSD-3-Clause
+  github.com/twmb/franz-go/pkg/kmsg v1.15.2: BSD-3-Clause
+  golang.org/x/crypto v0.60.0: BSD-3-Clause
+  golang.org/x/net v0.64.0: BSD-3-Clause
   golang.org/x/sync v0.25.0: BSD-3-Clause
   golang.org/x/sys v0.50.0: BSD-3-Clause
   golang.org/x/text v0.44.0: BSD-3-Clause
@@ -50,20 +50,20 @@ npm packages of the dashboard
   @floating-ui/react 0.27.20: MIT
   @floating-ui/react-dom 2.1.9: MIT
   @floating-ui/utils 0.2.12: MIT
-  @mantine/charts 9.8.0: MIT
-  @mantine/core 9.8.0: MIT
-  @mantine/hooks 9.8.0: MIT
-  @mantine/modals 9.8.0: MIT
-  @mantine/notifications 9.8.0: MIT
-  @mantine/store 9.8.0: MIT
+  @mantine/charts 9.8.2: MIT
+  @mantine/core 9.8.2: MIT
+  @mantine/hooks 9.8.2: MIT
+  @mantine/modals 9.8.2: MIT
+  @mantine/notifications 9.8.2: MIT
+  @mantine/store 9.8.2: MIT
   @reduxjs/toolkit 2.13.0: MIT
   @remix-run/route-pattern 0.22.1: MIT
   @standard-schema/spec 1.1.0: MIT
   @standard-schema/utils 0.3.0: MIT
-  @tabler/icons 3.52.0: MIT
-  @tabler/icons-react 3.52.0: MIT
-  @tanstack/query-core 5.107.1: MIT
-  @tanstack/react-query 5.107.1: MIT
+  @tabler/icons 3.53.0: MIT
+  @tabler/icons-react 3.53.0: MIT
+  @tanstack/query-core 5.108.4: MIT
+  @tanstack/react-query 5.108.4: MIT
   @types/d3-array 3.2.2: MIT
   @types/d3-color 3.1.3: MIT
   @types/d3-ease 3.0.2: MIT
@@ -107,10 +107,10 @@ npm packages of the dashboard
   react-redux 9.3.0: MIT
   react-remove-scroll 2.7.2: MIT
   react-remove-scroll-bar 2.3.8: MIT
-  react-router 8.5.1: MIT
+  react-router 8.5.3: MIT
   react-style-singleton 2.2.3: MIT
   react-transition-group 4.4.5: BSD-3-Clause
-  recharts 3.10.1: MIT
+  recharts 3.11.2: MIT
   redux 5.0.1: MIT
   redux-thunk 3.1.0: MIT
   reselect 5.2.0: MIT
@@ -123,10 +123,10 @@ npm packages of the dashboard
   use-callback-ref 1.3.3: MIT
   use-sidecar 1.1.3: MIT
   use-sync-external-store 1.7.0: MIT
-  victory-vendor 37.3.6: MIT AND ISC
+  victory-vendor 38.1.1: MIT AND ISC AND BSD-3-Clause
 
 ================================================================================
-Go standard library go1.27.4
+Go standard library go1.27.5
 License: BSD-3-Clause
 ================================================================================
 
@@ -186,7 +186,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2 v1.48.0
+github.com/aws/aws-sdk-go-v2 v1.48.2
 License: Apache-2.0 AND BSD-3-Clause
 ================================================================================
 
@@ -431,7 +431,7 @@ Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 Copyright 2014-2015 Stripe, Inc.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/config v1.33.18
+github.com/aws/aws-sdk-go-v2/config v1.33.23
 License: Apache-2.0
 ================================================================================
 
@@ -640,7 +640,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/credentials v1.21.0
+github.com/aws/aws-sdk-go-v2/credentials v1.21.5
 License: Apache-2.0
 ================================================================================
 
@@ -849,7 +849,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.9
+github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.11
 License: Apache-2.0
 ================================================================================
 
@@ -1058,7 +1058,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12
+github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.14
 License: Apache-2.0
 ================================================================================
 
@@ -1267,7 +1267,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.12
+github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.14
 License: Apache-2.0
 ================================================================================
 
@@ -1476,7 +1476,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.12
+github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.14
 License: Apache-2.0
 ================================================================================
 
@@ -1685,7 +1685,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.25
+github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27
 License: Apache-2.0
 ================================================================================
 
@@ -1894,7 +1894,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.12
+github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.14
 License: Apache-2.0
 ================================================================================
 
@@ -2103,7 +2103,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/service/signin v1.13.1
+github.com/aws/aws-sdk-go-v2/service/signin v1.14.2
 License: Apache-2.0
 ================================================================================
 
@@ -2312,7 +2312,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/service/sso v1.39.5
+github.com/aws/aws-sdk-go-v2/service/sso v1.39.7
 License: Apache-2.0
 ================================================================================
 
@@ -2521,7 +2521,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.5
+github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.7
 License: Apache-2.0
 ================================================================================
 
@@ -2730,7 +2730,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/aws-sdk-go-v2/service/sts v1.52.0
+github.com/aws/aws-sdk-go-v2/service/sts v1.53.2
 License: Apache-2.0
 ================================================================================
 
@@ -2939,7 +2939,7 @@ License: Apache-2.0
    limitations under the License.
 
 ================================================================================
-github.com/aws/smithy-go v1.28.9
+github.com/aws/smithy-go v1.28.11
 License: Apache-2.0 AND BSD-3-Clause
 ================================================================================
 
@@ -3802,7 +3802,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/twmb/franz-go/pkg/kmsg v1.15.1
+github.com/twmb/franz-go/pkg/kmsg v1.15.2
 License: BSD-3-Clause
 ================================================================================
 
@@ -3834,7 +3834,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/crypto v0.59.0
+golang.org/x/crypto v0.60.0
 License: BSD-3-Clause
 ================================================================================
 
@@ -3894,7 +3894,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ================================================================================
-golang.org/x/net v0.62.0
+golang.org/x/net v0.64.0
 License: BSD-3-Clause
 ================================================================================
 
@@ -4871,7 +4871,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-@mantine/charts 9.8.0
+@mantine/charts 9.8.2
 License: MIT
 ================================================================================
 
@@ -4900,7 +4900,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@mantine/core 9.8.0
+@mantine/core 9.8.2
 License: MIT
 ================================================================================
 
@@ -4929,7 +4929,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@mantine/hooks 9.8.0
+@mantine/hooks 9.8.2
 License: MIT
 ================================================================================
 
@@ -4958,7 +4958,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@mantine/modals 9.8.0
+@mantine/modals 9.8.2
 License: MIT
 ================================================================================
 
@@ -4987,7 +4987,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@mantine/notifications 9.8.0
+@mantine/notifications 9.8.2
 License: MIT
 ================================================================================
 
@@ -5016,7 +5016,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@mantine/store 9.8.0
+@mantine/store 9.8.2
 License: MIT
 ================================================================================
 
@@ -5161,7 +5161,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@tabler/icons 3.52.0
+@tabler/icons 3.53.0
 License: MIT
 ================================================================================
 
@@ -5190,7 +5190,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@tabler/icons-react 3.52.0
+@tabler/icons-react 3.53.0
 License: MIT
 ================================================================================
 
@@ -5219,7 +5219,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@tanstack/query-core 5.107.1
+@tanstack/query-core 5.108.4
 License: MIT
 ================================================================================
 
@@ -5248,7 +5248,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@tanstack/react-query 5.107.1
+@tanstack/react-query 5.108.4
 License: MIT
 ================================================================================
 
@@ -6479,7 +6479,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-react-router 8.5.1
+react-router 8.5.3
 License: MIT
 ================================================================================
 
@@ -6577,7 +6577,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-recharts 3.10.1
+recharts 3.11.2
 License: MIT
 ================================================================================
 
@@ -7045,15 +7045,24 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-victory-vendor 37.3.6
-License: MIT AND ISC
+victory-vendor 38.1.1
+License: MIT AND ISC AND BSD-3-Clause
 ================================================================================
 
-The package includes no license file of its own. Its package.json declares the license MIT AND ISC and the author Formidable; the standard texts of MIT and ISC follow.
+-- LICENSE.txt --
 
--- MIT (standard text) --
+The MIT License (MIT)
 
-MIT License
+Copyright (c) 2015-2026 Nearform.
+
+Copyright (c) 2016-2020 Alexey Svetliakov <https://github.com/asvetliakov>,
+snerks <https://github.com/snerks>, Krzysztof Cebula <https://github.com
+Havret>, Vitaliy Polyanskiy <https://github.com/alreadyExisted>, James Lismore
+<https://github.com/jlismore>, Stack Builders <https://github.com
+stackbuilders>, Esteban Ibarra <https://github.com/ibarrae>, Dominic Lee
+<https://github.com/dominictwlee>, Dave Vedder <https://github.com
+veddermatic>, Alec Flett <https://github.com/alecf> and potentially other
+DefinitelyTyped contributors.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -7061,9 +7070,6 @@ in the Software without restriction, including without limitation the rights
 to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -7073,25 +7079,28 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
--- ISC (standard text) --
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-ISC License
+================================================================================
+Third-party software
+================================================================================
 
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
+`victory-vendor` bundles transpiled copies of the following libraries in
+`lib-vendor/` (used by the CommonJS build). Their licenses are reproduced
+below. The original license file for each library is also available at
+`lib-vendor/<library>/LICENSE`.
 
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
--- lib-vendor/d3-array/LICENSE --
+--------------------------------------------------------------------------------
+d3-array (ISC), d3-color (ISC), d3-format (ISC), d3-interpolate (ISC),
+d3-path (ISC), d3-scale (ISC), d3-shape (ISC), d3-time (ISC),
+d3-time-format (ISC), d3-timer (ISC), internmap (ISC)
+--------------------------------------------------------------------------------
 
 Copyright 2010-2022 Mike Bostock
+Copyright 2010-2021 Mike Bostock
+Copyright 2015-2021 Mike Bostock
+Copyright 2021 Mike Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
@@ -7105,23 +7114,9 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
--- lib-vendor/d3-color/LICENSE --
-
-Copyright 2010-2022 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-ease/LICENSE --
+--------------------------------------------------------------------------------
+d3-ease (BSD-3-Clause)
+--------------------------------------------------------------------------------
 
 Copyright 2010-2021 Mike Bostock
 Copyright 2001 Robert Penner
@@ -7152,135 +7147,9 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
--- lib-vendor/d3-format/LICENSE --
-
-Copyright 2010-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-interpolate/LICENSE --
-
-Copyright 2010-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-path/LICENSE --
-
-Copyright 2015-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-scale/LICENSE --
-
-Copyright 2010-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-shape/LICENSE --
-
-Copyright 2010-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-time/LICENSE --
-
-Copyright 2010-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-time-format/LICENSE --
-
-Copyright 2010-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-timer/LICENSE --
-
-Copyright 2010-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
--- lib-vendor/d3-voronoi/LICENSE --
+--------------------------------------------------------------------------------
+d3-voronoi (BSD-3-Clause)
+--------------------------------------------------------------------------------
 
 Copyright 2010-2016 Mike Bostock
 All rights reserved.
@@ -7332,19 +7201,3 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
--- lib-vendor/internmap/LICENSE --
-
-Copyright 2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
