@@ -184,21 +184,7 @@ func TestDataPlane(t *testing.T) {
 	// SCRAM users.
 	c.must(http.StatusCreated, "POST", base+"/scram-users", map[string]any{"user": "e2e-dp", "mechanism": "SCRAM-SHA-256",
 		"password": "e2e-secret-2", "iterations": 8192}, nil)
-	var users struct {
-		Users []struct {
-			User string `json:"user"`
-		} `json:"users"`
-	}
-	// Brokers learn about SCRAM users and quotas from the metadata log, a moment after the change.
-	waitFor("the SCRAM user", func() bool {
-		c.must(http.StatusOK, "GET", base+"/scram-users", nil, &users)
-		for _, u := range users.Users {
-			if u.User == "e2e-dp" {
-				return true
-			}
-		}
-		return false
-	})
+	waitSCRAMUser(t, c, beta, "e2e-dp", "SCRAM-SHA-256")
 	c.must(http.StatusNoContent, "DELETE", base+"/scram-users/e2e-dp?mechanism=SCRAM-SHA-256", nil, nil)
 
 	// Quotas.
@@ -209,6 +195,7 @@ func TestDataPlane(t *testing.T) {
 			Values map[string]float64 `json:"values"`
 		} `json:"quotas"`
 	}
+	// Brokers learn about quotas from the metadata log, a moment after the change.
 	waitFor("the quota", func() bool {
 		c.must(http.StatusOK, "GET", base+"/quotas", nil, &quotas)
 		for _, q := range quotas.Quotas {

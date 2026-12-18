@@ -16,6 +16,7 @@ import type {
   TopicTab,
 } from '../lib/edition';
 import { ClusterDefaultsAction } from './brokers/ClusterDefaultsAction';
+import { MoveLogDirsAction } from './brokers/MoveLogDirsAction';
 import { ConfigurationPlanView } from './configuration/ConfigurationPlanView';
 import { NewClusterPlanView } from './configuration/NewClusterPlanView';
 import { CONFIGURATION, MESSAGE_TOOLS, MONITORING, PROBLEMS, SECURITY } from './features';
@@ -32,6 +33,7 @@ import { SearchPanel } from './topic/SearchPanel';
 
 export { useConfigCatalog } from './configuration/useConfigCatalog';
 export { useNewClusterSettings } from './newClusterSettings';
+export { useHostPathSettings } from './nodes/useHostPathSettings';
 
 export const ENTERPRISE_MARKER = 'brokerium-enterprise-dashboard-7c41e9';
 
@@ -81,6 +83,7 @@ export const groupActions: GroupAction[] = [
 
 export const brokersTabActions: BrokersTabAction[] = [
   { feature: CONFIGURATION, label: 'Cluster defaults', Component: ClusterDefaultsAction },
+  { feature: CONFIGURATION, label: 'Log directories', Component: MoveLogDirsAction },
 ];
 
 export const securityPanels: SecurityPanel[] = [

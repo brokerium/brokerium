@@ -16,10 +16,12 @@ import (
 	"github.com/brokerium/brokerium/ee/configuration"
 	"github.com/brokerium/brokerium/ee/grouptools"
 	"github.com/brokerium/brokerium/ee/licensing"
+	"github.com/brokerium/brokerium/ee/logdirs"
 	"github.com/brokerium/brokerium/ee/messagetools"
 	"github.com/brokerium/brokerium/ee/monitoring"
 	"github.com/brokerium/brokerium/ee/problems"
 	"github.com/brokerium/brokerium/ee/security"
+	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/api"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/config"
@@ -42,6 +44,9 @@ type Deps struct {
 	Log      *slog.Logger
 	// Nodes creates the clusters whose nodes Brokerium runs.
 	Nodes *nodes.Manager
+	// ReinstallCommand is the command that gives a host with an enrolled agent other Kafka
+	// directories.
+	ReinstallCommand func(agentcfg.HostPaths) string
 }
 
 // evaluateEvery is how often the state of the license is evaluated again.
@@ -75,6 +80,8 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	if d.Nodes != nil {
 		d.Nodes.NewClusters = settings
 	}
+	dirs := &logdirs.Service{Nodes: d.Store, ReinstallCommand: d.ReinstallCommand}
+	d.Engine.Register(dirs.OperationTypes(), dirs.StepKinds())
 	exts := []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},

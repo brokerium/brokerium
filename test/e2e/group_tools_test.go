@@ -259,7 +259,8 @@ func TestEnterpriseGroupTools(t *testing.T) {
 	if _, source := defaults.lookup(key); source == "DYNAMIC_DEFAULT_BROKER_CONFIG" {
 		t.Errorf("the dry run set %s", key)
 	}
-	// The broker applies a change a moment after the controller confirmed it.
+	// The broker applies a change a moment after the controller confirmed it, and may report the
+	// source of a new default before its value.
 	describeUntil := func(done func(clusterDefaults) bool) clusterDefaults {
 		t.Helper()
 		var d clusterDefaults
@@ -275,8 +276,8 @@ func TestEnterpriseGroupTools(t *testing.T) {
 	set["dryRun"] = false
 	c.must(http.StatusOK, "PATCH", defaultsPath, set, &change)
 	defaults = describeUntil(func(d clusterDefaults) bool {
-		_, source := d.lookup(key)
-		return source == "DYNAMIC_DEFAULT_BROKER_CONFIG"
+		value, source := d.lookup(key)
+		return value == "16000" && source == "DYNAMIC_DEFAULT_BROKER_CONFIG"
 	})
 	if value, source := defaults.lookup(key); value != "16000" || source != "DYNAMIC_DEFAULT_BROKER_CONFIG" {
 		t.Errorf("%s after setting it = %q from %s", key, value, source)

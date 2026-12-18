@@ -269,11 +269,25 @@ changes anything, creates them for the `kafka` account with the group `kafka`, l
 write to them (`ReadWritePaths`) and writes them to `/etc/brokerium-agent.env`. A missing
 directory, such as an unmounted disk, does not keep the agent from starting.
 
+With Brokerium Enterprise (feature `configuration`), the **Add node** dialog of the **Nodes** page
+takes these directories for the new host under **Kafka directories**: one data directory per disk,
+the metadata directory, the Kafka log directory and the installation directory; empty fields keep
+the defaults. The server checks them like the install script and adds their variables to the
+command of the join token (`paths` of `POST /api/v1/join-tokens`). It answers `400 invalid_paths`
+for directories the script would refuse and `403 license_required` without a license that
+covers `configuration`. A token for an enrolled node (`nodeId`) is checked together with the
+directories its agent reports, which the script keeps for empty fields. The Community edition takes
+the same variables on the command line.
+
 The agent reports its directories and the disk use of every data and metadata directory, and
 Brokerium configures `log.dirs`, `metadata.log.dir` and `LOG_DIR` of the Kafka node on the host
 from them, so Kafka writes where the agent formats storage, measures the disks and wipes data.
-Choose them before the host runs Kafka: a node whose directories change is configured with the
-new, empty directories at its next restart and does not start. Agents before 0.5.0 report only
+`log.dirs` lists every data directory the agent reports, or those that
+[move-log-dirs](operations.md#log-directories) chose among them. Choose the directories before
+the host runs Kafka, or change the data directories of a running broker with move-log-dirs
+(Enterprise), which formats new directories and moves the replicas off those it retires: a node
+whose directories change otherwise is configured with the new, empty directories at its next
+restart and does not start. Agents before 0.5.0 report only
 the first data directory, and agents before 0.3.2 none, so their nodes get `log.dirs` of that
 directory or `/var/lib/kafka/data`; adopted nodes keep the directories of their own
 `server.properties`.
@@ -349,8 +363,9 @@ Run the install command from the **Nodes** page on a host again to update its ag
 the sudo rules and unit settings of a newer release (such as those for
 [autostart](#kafka-starts-with-the-host) from 0.5.0) or to change its
 [directories](#kafka-directories). The script keeps the identity of the agent, so the new join
-token stays unused, keeps the directories of the earlier install unless variables give others (an
-empty `BROKERIUM_AGENT_KAFKA_METADATA_DIR=` moves the metadata log back to the first data
+token stays unused and the command also runs without one (`BROKERIUM_AGENT_TOKEN` then stays
+that of the earlier install), keeps the directories of the earlier install unless variables give
+others (an empty `BROKERIUM_AGENT_KAFKA_METADATA_DIR=` moves the metadata log back to the first data
 directory), and restarts only the agent: a running Kafka keeps running and gets new unit settings
 at its next restart, for example the next rolling restart.
 

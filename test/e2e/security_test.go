@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 type testResult struct {
@@ -36,6 +37,7 @@ func TestSecureConnections(t *testing.T) {
 	c.must(http.StatusCreated, "POST", "/api/v1/clusters/"+beta+"/scram-users",
 		map[string]any{"user": "e2e-scram", "mechanism": "SCRAM-SHA-512", "password": "e2e-secret-1", "iterations": 8192}, nil)
 	defer c.do("DELETE", "/api/v1/clusters/"+beta+"/scram-users/e2e-scram?mechanism=SCRAM-SHA-512", nil, nil)
+	waitSCRAMUser(t, c, beta, "e2e-scram", "SCRAM-SHA-512")
 
 	scram := func(password string) map[string]any {
 		return map[string]any{"bootstrapServers": []string{"localhost:29201"},
@@ -50,6 +52,15 @@ func TestSecureConnections(t *testing.T) {
 		return map[string]any{"bootstrapServers": []string{"localhost:29301"},
 			"security": map[string]any{"protocol": "SSL", "tlsCaCertPem": ca}, "secrets": secrets}
 	}
+	// The broker may list the user a moment before it authenticates it.
+	waitFor(t, 30*time.Second, "beta to authenticate e2e-scram", func() bool {
+		var res testResult
+		c.must(http.StatusOK, "POST", "/api/v1/clusters/test", scram("e2e-secret-1"), &res)
+		if !res.OK {
+			t.Logf("beta refuses e2e-scram: %s", res.Error)
+		}
+		return res.OK
+	})
 	tests := []struct {
 		name    string
 		profile map[string]any
@@ -87,4 +98,29 @@ func TestSecureConnections(t *testing.T) {
 	if v := c.view(beta); v.Health.Status != "ok" || len(v.Snapshot.Brokers) != 1 {
 		t.Errorf("beta over mTLS: health %s with %d brokers", v.Health.Status, len(v.Snapshot.Brokers))
 	}
+}
+
+// waitSCRAMUser waits until a cluster lists a SCRAM user with a mechanism: brokers learn about SCRAM
+// users from the metadata log, a moment after the change.
+func waitSCRAMUser(t *testing.T, c *client, clusterID, user, mechanism string) {
+	t.Helper()
+	waitFor(t, 30*time.Second, "the SCRAM user "+user+" with "+mechanism, func() bool {
+		var res struct {
+			Users []struct {
+				User       string `json:"user"`
+				Mechanisms []struct {
+					Mechanism string `json:"mechanism"`
+				} `json:"mechanisms"`
+			} `json:"users"`
+		}
+		c.must(http.StatusOK, "GET", "/api/v1/clusters/"+clusterID+"/scram-users", nil, &res)
+		for _, u := range res.Users {
+			for _, m := range u.Mechanisms {
+				if u.User == user && m.Mechanism == mechanism {
+					return true
+				}
+			}
+		}
+		return false
+	})
 }

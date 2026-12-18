@@ -63,6 +63,7 @@ confirmed, paused, resumed, cancelled or discarded an operation (`operation.plan
 | Install the JMX exporter (Enterprise) | Installs the Prometheus JMX exporter with its checksum and the profile of every node on the nodes Brokerium runs, then restarts them one at a time with the exporter in `KAFKA_OPTS` ([Monitoring](monitoring.md#the-jmx-exporter-of-brokerium)). Refuses clusters without agents and agents before 0.5.0. |
 | Change listeners (Enterprise) | Moves a cluster whose nodes Brokerium runs to other listeners, ports, TLS, SASL, bind addresses and PLAIN users in up to four phases, each a rolling restart of the nodes whose `server.properties` change: add the new listeners next to the old ones, switch the inter-broker and controller listeners, move the connection of Brokerium, remove the old listeners. Clients outside Brokerium move to the new listeners between the first and the last phase; a cancelled change leaves listeners that every node reaches the others on ([changing the listeners of a running cluster](security.md#changing-the-listeners-of-a-running-cluster)). A new controller listener needs a dynamic quorum on Kafka 4.1 or later. |
 | Remove the JMX exporter (Enterprise) | Restarts the nodes one at a time without the exporter Brokerium installed, then deletes the jar and the profile from them. |
+| Move log directories (Enterprise) | Adds data directories to `log.dirs` of a broker that Brokerium runs, moves the replicas of the broker between its log directories and retires or empties directories, with restarts behind health gates ([log directories](#log-directories)). Needs KRaft, Kafka 3.8.0 or later and `metadata.version` 3.7-IV2 or later. |
 
 Which operations a cluster offers depends on its Kafka mode and the versions of its brokers
 ([Kafka versions and modes](clusters.md#kafka-versions-and-modes)): ZooKeeper-based clusters
@@ -129,6 +130,66 @@ list of releases built into it. The tab names the source below the form.
 Through the API, `GET /api/v1/kafka-releases` returns the list and
 `GET /api/v1/clusters/<cluster id>/upgrade-targets` the releases the nodes run and the checks of
 every newer release, or of one with `?version=4.4.0` (see the [REST API](../../api/openapi.yaml)).
+
+## Log directories
+
+`move-log-dirs` (Brokerium Enterprise, feature `configuration`) changes the log directories of
+one broker that Brokerium runs on an agent or Docker node, for example to spread it over a new
+disk or to replace one: `addDirs` join its `log.dirs`; the replicas of the broker leave
+`retireDirs`, which then leave `log.dirs`, and `emptyDirs`, which stay.
+
+On the **Brokers** tab of an agent or Docker cluster, **Log directories** opens a form. Choose a
+broker: the form lists the data directories that the agent of its node reports, with the data of
+the broker in each directory of `log.dirs` and the free space, or says why the operation cannot
+change the broker, such as an adopted node, an agent before 0.5.0 or an offline log directory.
+Choose **Keep**, **Empty** or **Retire** for each directory of `log.dirs`, and **Add** for those
+outside it; the directory that holds the metadata log can be emptied but not retired. To move
+replicas between the directories the broker has, empty some of them and add or retire none: that
+needs no restart. The form shows `log.dirs` afterwards, the data to move and the restarts, and
+takes a throttle in MiB/s when replicas move. **Preview plan** shows the plan, and **Confirm and
+start** runs it.
+
+Through the API, plan it with `POST /api/v1/clusters/<cluster id>/operations` and confirm it on
+its operation page:
+
+```json
+{"type": "move-log-dirs", "params": {"brokerId": 101, "addDirs": ["/data/disk3/kafka"], "retireDirs": ["/data/disk1/kafka"]}}
+```
+
+Directories to add are data directories of the host. When its agent does not report one yet, the
+plan shows the install command that gives the host the directory and keeps its other settings
+([running the install command again](install.md#running-the-install-command-again)), and the
+operation waits until the agent reports it. The form offers only the directories that the agent
+reports: run the install command with the new directory first, or plan through the API. Docker
+nodes created from 0.5.0 on have two data volumes: `/var/lib/kafka/data`, in `log.dirs` from the
+start, and `/var/lib/kafka/data-2`.
+
+After a health gate, the plan runs these phases:
+
+1. **Add**: write `log.dirs` with the new directories, format them and restart the broker, then
+   check the health of the cluster.
+2. **Move**: limit the moves on the broker with `replica.alter.log.dirs.io.max.bytes.per.second`
+   (`throttleBytesPerSec`, 50 MiB/s by default) and move every replica of the broker off the
+   retired and emptied directories with AlterReplicaLogDirs, the largest first, each to the kept
+   directory with the most free space. It waits until those directories hold no replica of the
+   broker and every partition of the broker is in sync, moving the replicas that Kafka places
+   there meanwhile too, removes the limit in every case and checks the health of the cluster.
+3. **Retire**: check that the retired directories hold no replica, write `log.dirs` without them,
+   restart the broker and check the health of the cluster.
+
+After a restart the preferred leaders are elected; emptying directories alone needs no restart.
+The plan shows the data to move and refuses a move whose data does not fit into the free space
+of the kept directories. Retired directories hold no Kafka data afterwards: the plan shows the
+install command without them, after which the agent no longer uses them and they can be deleted
+from the host. The volumes of Docker nodes stay until the node is deleted.
+
+Several log directories with KRaft (JBOD, KIP-858) need Kafka 3.8.0 or later on the broker, where
+they are production-ready (3.7 has them as early access, earlier releases not at all), and a
+`metadata.version` of 3.7-IV2 or later ([finalize the upgrade](#upgrades) first).
+ZooKeeper-based clusters, brokers that do not serve, offline log directories, adopted nodes and
+agents before 0.5.0 are refused. The metadata log stays where it is: the metadata directory
+(`metadata.log.dir`) is not retired, nor the first data directory of a combined node without one,
+which holds the metadata log by which the quorum knows the controller.
 
 The runbooks in [docs/runbooks](../runbooks/) show the same procedures with the Kafka CLI, and
 [test/e2e](../../test/e2e) runs every scenario against the lab.

@@ -205,9 +205,9 @@ func waitFor(t *testing.T, timeout time.Duration, what string, done func() bool)
 	}
 }
 
-// checkAgentNodes checks what the agents of a Docker cluster report from 0.5.0 and that its Kafka
-// logs with the bounded logging configuration the agent wrote. Lab nodes run Kafka as a child of
-// the agent, so autostart does not apply.
+// checkAgentNodes checks what the agents of a Docker cluster report from 0.5.0, among it both data
+// volumes of the nodes, and that its Kafka logs with the bounded logging configuration the agent
+// wrote. Lab nodes run Kafka as a child of the agent, so autostart does not apply.
 func checkAgentNodes(t *testing.T, c *client, clusterID string) {
 	t.Helper()
 	var res struct {
@@ -233,9 +233,13 @@ func checkAgentNodes(t *testing.T, c *client, clusterID string) {
 			t.Errorf("%s: host facts %+v", n.Name, f)
 		}
 		p := n.Status.Paths
-		if !slices.Equal(p.DataDirs, []string{"/var/lib/kafka/data"}) || p.LogDir != "/var/lib/brokerium-agent/logs" ||
-			p.ManagedDir != "/var/lib/brokerium-agent/kafka" || len(n.Status.Directories) != 1 || n.Status.Directories[0].FreeBytes <= 0 {
-			t.Errorf("%s: paths %+v, directories %+v", n.Name, p, n.Status.Directories)
+		free := len(n.Status.Directories) == 2
+		for _, d := range n.Status.Directories {
+			free = free && d.FreeBytes > 0
+		}
+		if !slices.Equal(p.DataDirs, []string{"/var/lib/kafka/data", "/var/lib/kafka/data-2"}) || p.LogDir != "/var/lib/brokerium-agent/logs" ||
+			p.ManagedDir != "/var/lib/brokerium-agent/kafka" || !free {
+			t.Errorf("%s: paths %+v, directories %+v, want both data volumes with free space", n.Name, p, n.Status.Directories)
 		}
 		if l := n.Status.Logging; l.MaxAgeDays != 7 || l.MaxFiles != 100 {
 			t.Errorf("%s: log limits %+v, want 7 days and 100 files", n.Name, l)
