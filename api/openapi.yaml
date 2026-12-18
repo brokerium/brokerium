@@ -348,6 +348,148 @@ paths:
       responses:
         "204": { description: Applied. }
         "400": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/configuration:
+    parameters:
+      - { $ref: "#/components/parameters/ClusterId" }
+    get:
+      tags: [clusters]
+      summary: Kafka configuration of the cluster
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: viewer. Every broker key of the
+        catalog of the Kafka release of the cluster (ADR 0025) with its section, type, default,
+        documentation and update mode, the value the configuration sets, the default Brokerium
+        renders and the values the brokers report with their source. The release is the oldest
+        one the agents report, else the one in the settings of Docker and agent clusters, else the
+        oldest one estimated from the protocol versions; a release without a catalog of its own
+        uses the closest older catalog and says so in `release.note`. Clusters before Kafka 3.5 and
+        clusters whose release is not known answer 409 `kafka_version`. `fresh=1` reads the
+        configuration of the brokers again.
+      parameters:
+        - name: fresh
+          in: query
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: The configuration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigurationView" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [clusters]
+      summary: Replace the configuration and plan it
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: operator. Checks the configuration
+        against the catalog of the release: the key must exist and not be one Brokerium owns (node
+        ids, roles, the quorum, listeners, TLS and SASL, data directories, the rack, the
+        authorizer, cordoned log directories) or a secret; values must match the type of the key
+        and the ranges Brokerium knows (positive counts, replication factors up to the number of
+        brokers, a minimum of in-sync replicas up to the replication factor, ratios from 0 to 1).
+        Static keys and the heap need a cluster whose nodes all run on Brokerium. Problems answer
+        400 `invalid_configuration` with `problems`. The configuration is then planned as
+        `apply-configuration` and returned as a planned operation, which `POST
+        /api/v1/operations/{op}/confirm` starts; nothing is saved before. `dryRun` only returns the
+        plan. A `revision` other than the stored one answers 409 `configuration_changed`. Audited
+        as `cluster.configuration.plan`.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/DesiredConfiguration" }
+                - type: object
+                  properties:
+                    revision: { type: integer, format: int64, description: The revision the configuration was loaded with. }
+                    dryRun: { type: boolean }
+      responses:
+        "200":
+          description: The plan of a dry run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigurationPlan" }
+        "201":
+          description: The planned operation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigurationPlan" }
+        "400":
+          description: Invalid configuration or plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigurationError" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [clusters]
+      summary: Change values of the configuration and plan it
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: operator. Like PUT for the stored
+        configuration with these changes: a value sets a key, null removes it; null for a broker
+        removes all its values, null for a heap returns to the default.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cluster:
+                  type: object
+                  additionalProperties: { type: [string, "null"] }
+                brokers:
+                  type: object
+                  description: By node id.
+                  additionalProperties:
+                    type: [object, "null"]
+                    additionalProperties: { type: [string, "null"] }
+                brokerHeap: { type: [string, "null"] }
+                controllerHeap: { type: [string, "null"] }
+                revision: { type: integer, format: int64 }
+                dryRun: { type: boolean }
+      responses:
+        "200":
+          description: The plan of a dry run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigurationPlan" }
+        "201":
+          description: The planned operation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigurationPlan" }
+        "400":
+          description: Invalid configuration or plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigurationError" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/configuration/catalog:
+    get:
+      tags: [clusters]
+      summary: Catalog of the Kafka release of the cluster
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: viewer. The broker and topic keys of
+        the catalog of the release of the cluster, as GET /configuration chooses it.
+      parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  release: { $ref: "#/components/schemas/KafkaRelease" }
+                  broker: { type: array, items: { $ref: "#/components/schemas/CatalogKey" } }
+                  topic: { type: array, items: { $ref: "#/components/schemas/CatalogKey" } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /api/v1/clusters/{id}/topics:
     post:
@@ -1794,6 +1936,153 @@ components:
         value: { type: string }
         source: { type: string }
         sensitive: { type: boolean }
+    KafkaRelease:
+      type: object
+      description: The Kafka release of a cluster and the catalog that describes its keys.
+      properties:
+        version: { type: string, examples: ["4.3.1", "4.4 or later"] }
+        line: { type: string, description: The minor release of the catalog. }
+        generated: { type: string, description: The release the catalog was generated from. }
+        exact: { type: boolean }
+        note: { type: string, description: Which catalog describes the cluster when it is not exact. }
+    CatalogKey:
+      type: object
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [boolean, string, int, short, long, double, list, class, password] }
+        default: { type: [string, "null"] }
+        documentation: { type: string }
+        importance: { type: string, enum: [high, medium, low] }
+        sensitive: { type: boolean }
+        readOnly: { type: boolean, description: Changes only in server.properties and takes effect when the broker restarts. }
+        updateMode: { type: string, enum: [read-only, per-broker, cluster-wide], description: Broker keys only. }
+    DesiredConfiguration:
+      type: object
+      properties:
+        cluster:
+          type: object
+          description: Values of broker keys for the whole cluster.
+          additionalProperties: { type: string }
+        brokers:
+          type: object
+          description: Values of dynamic keys for single brokers, by node id.
+          additionalProperties:
+            type: object
+            additionalProperties: { type: string }
+        brokerHeap:
+          type: string
+          description: Heap of brokers and combined nodes, such as `-Xms1g -Xmx1g`; empty for the default.
+        controllerHeap: { type: string, description: Heap of controllers; empty for the default. }
+    ConfigurationKey:
+      allOf:
+        - { $ref: "#/components/schemas/CatalogKey" }
+        - type: object
+          properties:
+            section: { type: string, enum: [storage, cleaner, threads, defaults] }
+            owned: { type: string, description: What Brokerium derives the key from; the configuration cannot set it. }
+            unknown: { type: boolean, description: A configured key the catalog of the release does not list. }
+            brokerium:
+              type: object
+              description: The value Brokerium renders when the configuration sets none.
+              properties:
+                value: { type: string }
+                source: { type: string, enum: [reliability, lab] }
+            desired: { type: string }
+            brokerValues:
+              type: object
+              additionalProperties: { type: string }
+            current:
+              type: array
+              items:
+                type: object
+                properties:
+                  value: { type: [string, "null"], description: Null for secrets. }
+                  source: { type: string, examples: [DEFAULT_CONFIG, STATIC_BROKER_CONFIG, DYNAMIC_DEFAULT_BROKER_CONFIG] }
+                  brokers: { type: array, items: { type: integer, format: int32 } }
+    ConfigurationView:
+      type: object
+      properties:
+        release: { $ref: "#/components/schemas/KafkaRelease" }
+        static:
+          type: object
+          description: Whether static keys and the heap can change, and why not.
+          properties:
+            allowed: { type: boolean }
+            reason: { type: string }
+        desired: { $ref: "#/components/schemas/DesiredConfiguration" }
+        revision: { type: integer, format: int64, description: 0 before the first change. }
+        updatedBy: { type: string }
+        updatedAt: { type: string, format: date-time }
+        defaultHeaps:
+          type: object
+          properties:
+            broker: { type: string }
+            controller: { type: string }
+        sections:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              title: { type: string }
+              keys: { type: array, items: { type: string } }
+        keys: { type: array, items: { $ref: "#/components/schemas/ConfigurationKey" } }
+        brokers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int32 }
+              host: { type: string }
+              alive: { type: boolean }
+        paths:
+          type: array
+          items:
+            type: object
+            properties:
+              nodeId: { type: integer, format: int32 }
+              node: { type: string }
+              role: { type: string }
+              dataDir: { type: string, description: The Kafka data directory the agent reports. }
+              logDirs: { type: string }
+              metadataLogDir: { type: string }
+        listeners:
+          type: array
+          items:
+            type: object
+            properties:
+              broker: { type: integer, format: int32 }
+              listeners: { type: string }
+              advertisedListeners: { type: string }
+              protocolMap: { type: string }
+              interBrokerListener: { type: string }
+              controllerListeners: { type: string }
+    ConfigurationPlan:
+      type: object
+      properties:
+        dryRun: { type: boolean }
+        plan: { $ref: "#/components/schemas/OperationPlan" }
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              kind: { type: string }
+        operation: { $ref: "#/components/schemas/Operation" }
+    ConfigurationError:
+      allOf:
+        - { $ref: "#/components/schemas/Error" }
+        - type: object
+          properties:
+            problems:
+              type: array
+              items:
+                type: object
+                properties:
+                  key: { type: string, description: "The key, or brokerHeap and controllerHeap." }
+                  broker: { type: integer, format: int32 }
+                  message: { type: string }
     ConfigChange:
       type: object
       properties:
@@ -2066,6 +2355,22 @@ components:
         finalize-upgrade:
           type: object
           description: Raises every feature to the highest level all nodes support.
+        apply-configuration:
+          type: object
+          description: >-
+            Brokerium Enterprise, feature `configuration`. Compares the configuration with the
+            values the brokers report and changes what differs, behind a health gate: it saves the
+            configuration, changes dynamic keys through IncrementalAlterConfigs (validated while
+            planning) for the whole cluster and for single brokers, and for static keys and the
+            heap writes server.properties and restarts the nodes one at a time with health gates,
+            controllers first; changes of rendered values alone write server.properties without a
+            restart. A key the configuration no longer sets returns to the default of Brokerium or
+            of Kafka; on clusters Brokerium does not run its dynamic value is removed. The plan
+            lists the changes in `details.changes`. PUT and PATCH of /configuration plan it; without
+            parameters it applies the stored configuration again.
+          properties:
+            configuration: { $ref: "#/components/schemas/DesiredConfiguration" }
+            revision: { type: integer, format: int64, description: The stored revision the configuration replaces. }
         copy-messages:
           description: >-
             Brokerium Enterprise, feature `message-tools`. Copies the selected records that exist at
