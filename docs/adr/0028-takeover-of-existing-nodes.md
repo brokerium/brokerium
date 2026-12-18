@@ -1,7 +1,7 @@
 # ADR 0028: Takeover of existing nodes
 
 - Status: accepted
-- Date: 2026-11-20
+- Date: 2026-11-20, refined 2026-12-18 with the implementation
 
 ## Context
 
@@ -36,6 +36,45 @@ Operators also want to leave tools such as hand edits and Ansible behind for the
   bootstrap servers.
 - **Edition.** Takeover is the Enterprise feature `node-takeover`. Adoption as it is stays in
   Community.
+
+## Refinements
+
+- **Agent.** The commands are InspectKafka, SwitchUnit and the takeover fields of InstallKafka
+  and WriteConfig of [ADR 0027](0027-agent-commands-for-0-5.md), capability `takeover`. The
+  inspection reads the JVM options from the command line of the process when its environment is
+  closed to the agent. The plan inspects with a key pair it makes for this, and each node step
+  inspects again with a new one: it stops when the SHA-256 of the file differs from the plan, and
+  the secrets it opens are sealed into the security material of the cluster by node, which the
+  configuration of the node gets sealed for its agent. Secrets of TLS and SASL are not kept.
+- **Import.** Keys Brokerium owns go to their models and must agree with them: the node id and
+  the role, the KRaft quorum (static voters must be the controllers Brokerium knows), the data
+  directories the agent reports, and the listeners, which become the listener model of the cluster
+  on its first takeover and must match it afterwards; a node binds to `0.0.0.0` or one of the
+  addresses its agent reports and keeps the host it advertises. The first takeover of a cluster
+  without nodes of Brokerium also records its release, quorum, cluster id, the heap of each role
+  and the replication factor and minimum of in-sync replicas of the brokers. Every other key goes
+  to the configuration: values every node of the first takeover has, and the catalog knows, to the
+  whole cluster, every value that a node would otherwise render differently to the node, also on
+  controllers and for static and unknown keys, where the configuration keeps it until it is
+  changed. Where the configuration or a default of Brokerium would change what the file leaves to
+  Kafka, the node keeps the default of Kafka from the catalog. Values the configuration sets
+  already stay. A JMX exporter javaagent becomes the exporter of the cluster on its port when the
+  cluster has none; other javaagents, `KAFKA_OPTS` and performance options are not kept, and the
+  plan says so.
+- **Limits.** Takeover needs the same release on every node, KRaft, the controller listener
+  `CONTROLLER` and PLAINTEXT listeners: the keystores and users of TLS and SASL listeners do not
+  move into the security material yet. Kafka must run as the account of
+  `brokerium-kafka.service`, which owns its data directories.
+- **Switch.** `takeover-nodes` is irreversible and planned per node in the order of rolling
+  restarts; it saves the import first, then takes over one node per step with a health gate after
+  each. A node whose operator stopped their own unit already restarts `brokerium-kafka.service`
+  with the rendered configuration. The process check is the one of restarts: a new process with
+  the release of the plan and no Kafka the agent does not run. After a failed switch the agent
+  stops and disables `brokerium-kafka.service`, enables and starts the old unit and runs with the
+  operator's configuration again, and the step waits for that Kafka before the operation stops.
+- **Dashboard.** **Take over nodes** on the **Brokers** tab of a cluster with adopted nodes plans
+  the operation for all of them or the chosen ones; the plan shows the two sides of every node,
+  changes first, with the values of secrets hidden.
 
 ## Consequences
 

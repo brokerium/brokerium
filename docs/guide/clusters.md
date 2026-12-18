@@ -180,6 +180,50 @@ voter a new directory id. A cluster outgrows its combined nodes this way:
 Adopted nodes ([adopting running nodes](install.md#adopting-running-nodes)) with
 `process.roles=broker,controller` become combined nodes.
 
+## Takeover of adopted nodes
+
+[Adopted nodes](install.md#adopting-running-nodes) keep what their operator set up: their
+`server.properties`, the systemd unit that runs Kafka and its installation. Brokerium restarts and
+upgrades them but never writes their configuration, and features that render the configuration,
+such as the Kafka configuration, the JMX exporter and listener changes, skip them. With Brokerium
+Enterprise (feature `node-takeover`), **Take over nodes** on the **Brokers** tab of the cluster
+makes them nodes Brokerium owns, all adopted nodes of the cluster or the ones you choose:
+
+1. The agents read the operator's `server.properties`, the unit (`ExecStart`, `User`,
+   `Environment`, `EnvironmentFile`), the JVM options of the running process and its Kafka
+   release. Entries with passwords, keys, credentials or JAAS settings reach the server only
+   sealed, and the plan never shows their values.
+2. The plan imports them: the keys Brokerium owns go to their models (node id and role, the
+   listeners with their ports, bind addresses and advertised hosts, the quorum, the data
+   directories, the rack), the heap of each role and the replication defaults to the settings of
+   the cluster, a Prometheus JMX exporter javaagent to the [JMX exporter](monitoring.md#the-jmx-exporter-of-brokerium)
+   of the cluster on its port, and every other key to the configuration: values every node has to
+   the whole cluster on the first takeover, the others to the node. Where a default of Brokerium
+   would differ from what the node runs, such as `auto.create.topics.enable`, the node keeps the
+   default of Kafka. Secrets are kept sealed in the database.
+3. For every node the plan shows the rendered `server.properties` and the way Kafka runs next to
+   the original, and warns about what is not kept: other `KAFKA_OPTS` and performance options than
+   those of `kafka-run-class.sh`, other javaagents and remote JMX. Confirm it by typing the cluster
+   name; from then on Brokerium owns the file, and tools such as hand edits or Ansible must stop
+   changing it.
+4. One node at a time, controllers first and the quorum leader last: the agent checks that the
+   file is still the one of the plan, installs the same Kafka release into its own directory with a
+   clean `libs`, writes the configuration, stops and disables the operator's unit and starts
+   `brokerium-kafka.service`. Brokerium waits until the node is back with every replica in sync and
+   its new process runs the release, then checks the health of the cluster. If the new unit does
+   not come up, the agent stops it, starts the old unit again and the operation stops.
+
+The data directories stay where they are. Afterwards the nodes are managed like nodes Brokerium
+created: configuration changes, restarts and upgrades write their `server.properties`, and
+`migrate-quorum` moves a static quorum to a dynamic one. Undoing a takeover means creating the
+operator's unit and configuration again outside Brokerium.
+
+Takeover needs agents from 0.5.0 installed with `BROKERIUM_AGENT_TAKEOVER_UNIT`, the same Kafka
+release on every node, KRaft, the controller listener `CONTROLLER` and PLAINTEXT listeners; nodes
+with TLS or SASL listeners stay adopted for now, since their keystores and users do not move into
+Brokerium yet. Kafka must run as the account of `brokerium-kafka.service` (`kafka`), which owns the
+data directories.
+
 ## Kafka settings of clusters that Brokerium creates
 
 Brokerium writes the `server.properties` of the nodes of agent and Docker clusters. Besides the
