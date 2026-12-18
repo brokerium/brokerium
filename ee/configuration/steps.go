@@ -136,12 +136,11 @@ func (s *Service) stepAlter(ctx context.Context, x *ops.Exec, raw json.RawMessag
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, err
 	}
-	var brokers []int32
 	target := "cluster"
 	if a.Broker != nil {
-		brokers, target = []int32{*a.Broker}, fmt.Sprint(*a.Broker)
+		target = fmt.Sprint(*a.Broker)
 	}
-	err := alterError(x.Client.Adm.AlterBrokerConfigs(ctx, a.configs(), brokers...))
+	err := a.send(ctx, x.Client.Adm, false)
 	s.Clusters.ForgetBrokerConfigs(x.Cluster.ID)
 	detail, _ := json.Marshal(map[string]any{"operation": x.Op.ID, "set": a.Set, "delete": a.Delete})
 	entry := store.AuditEntry{Actor: x.Op.CreatedBy, Action: "broker.configs", ClusterID: x.Cluster.ID, Target: target, Detail: detail}

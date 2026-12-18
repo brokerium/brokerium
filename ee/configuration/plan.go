@@ -18,6 +18,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kmsg"
 
+	"github.com/brokerium/brokerium/ee/brokerdefaults"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/kafkaconfig"
 	"github.com/brokerium/brokerium/internal/nodes"
@@ -92,6 +93,18 @@ func (a alteration) configs() []kadm.AlterConfig {
 
 func (a alteration) keys() []string {
 	return slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(a.Set)), a.Delete...)))
+}
+
+// send makes the changes of the alteration with IncrementalAlterConfigs; validateOnly lets Kafka
+// check them without making them.
+func (a alteration) send(ctx context.Context, adm *kadm.Client, validateOnly bool) error {
+	if a.Broker == nil {
+		return brokerdefaults.Alter(ctx, adm, a.configs(), validateOnly)
+	}
+	if err := brokerdefaults.Alter(ctx, adm, a.configs(), validateOnly, *a.Broker); err != nil {
+		return fmt.Errorf("broker %d: %w", *a.Broker, err)
+	}
+	return nil
 }
 
 // input is what a change of the configuration is computed from.
@@ -594,38 +607,11 @@ func validateAlterations(ctx context.Context, adm *kadm.Client, d diff) error {
 		if a.empty() {
 			continue
 		}
-		var brokers []int32
-		if a.Broker != nil {
-			brokers = append(brokers, *a.Broker)
-		}
-		if err := alterError(adm.ValidateAlterBrokerConfigs(ctx, a.configs(), brokers...)); err != nil {
+		if err := a.send(ctx, adm, true); err != nil {
 			return fmt.Errorf("the brokers refuse the change: %w", err)
 		}
 	}
 	return nil
-}
-
-// alterError joins the errors of an IncrementalAlterConfigs response.
-func alterError(resp kadm.AlterConfigsResponses, err error) error {
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, r := range resp {
-		if r.Err == nil {
-			continue
-		}
-		name := "the cluster"
-		if r.Name != "" {
-			name = "broker " + r.Name
-		}
-		if r.ErrMessage != "" {
-			errs = append(errs, fmt.Errorf("%s: %w: %s", name, r.Err, r.ErrMessage))
-		} else {
-			errs = append(errs, fmt.Errorf("%s: %w", name, r.Err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // newChecker returns the checker of the configuration of a cluster.
