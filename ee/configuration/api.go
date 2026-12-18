@@ -52,12 +52,14 @@ type View struct {
 	UpdatedBy string     `json:"updatedBy,omitempty"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 	// DefaultHeaps are the heaps of brokers and controllers when the configuration sets none.
-	DefaultHeaps Heaps          `json:"defaultHeaps"`
-	Sections     []Section      `json:"sections"`
-	Keys         []KeyView      `json:"keys"`
-	Brokers      []BrokerView   `json:"brokers"`
-	Paths        []PathView     `json:"paths"`
-	Listeners    []ListenerView `json:"listeners"`
+	DefaultHeaps Heaps `json:"defaultHeaps"`
+	// DefaultLogging are the limits of the Kafka logs when the configuration sets none.
+	DefaultLogging store.LogLimits `json:"defaultLogging"`
+	Sections       []Section       `json:"sections"`
+	Keys           []KeyView       `json:"keys"`
+	Brokers        []BrokerView    `json:"brokers"`
+	Paths          []PathView      `json:"paths"`
+	Listeners      []ListenerView  `json:"listeners"`
 }
 
 // Static tells whether static keys and the heap can change on a cluster.
@@ -111,6 +113,9 @@ type PathView struct {
 	DataDir        string `json:"dataDir,omitempty"`
 	LogDirs        string `json:"logDirs,omitempty"`
 	MetadataLogDir string `json:"metadataLogDir,omitempty"`
+	// Logging are the limits of the Kafka logs that the agent of the node applies; nil when Kafka
+	// keeps the logging configuration of its release.
+	Logging *store.LogLimits `json:"logging,omitempty"`
 }
 
 // ListenerView are the listeners a broker reports.
@@ -166,7 +171,8 @@ func (s *Service) view(ctx context.Context, v *cluster.View) (*View, error) {
 	desired := storedDesired(stored, c)
 	out := &View{Release: rel, Static: Static{Allowed: staticErr == nil}, Desired: desired, Revision: stored.Revision,
 		UpdatedBy: stored.UpdatedBy, Brokers: []BrokerView{}, Paths: []PathView{}, Listeners: []ListenerView{},
-		DefaultHeaps: Heaps{Broker: nodes.DefaultHeap(c.Provider, nodes.RoleBroker), Controller: nodes.DefaultHeap(c.Provider, nodes.RoleController)}}
+		DefaultHeaps:   Heaps{Broker: nodes.DefaultHeap(c.Provider, nodes.RoleBroker), Controller: nodes.DefaultHeap(c.Provider, nodes.RoleController)},
+		DefaultLogging: nodes.DefaultLogLimits()}
 	if staticErr != nil {
 		out.Static.Reason = staticErr.Error()
 	}
@@ -272,7 +278,11 @@ func paths(c *store.Cluster, list []*store.Node, brokers []kafka.Broker, configs
 			continue
 		}
 		dir, _ := nodes.DataDir(c, n)
-		p := &PathView{NodeID: *n.KafkaNodeID, Node: n.Name, Role: n.Role, DataDir: dir}
+		var st struct {
+			Logging *store.LogLimits `json:"logging"`
+		}
+		_ = json.Unmarshal(n.Status, &st)
+		p := &PathView{NodeID: *n.KafkaNodeID, Node: n.Name, Role: n.Role, DataDir: dir, Logging: st.Logging}
 		byID[p.NodeID] = p
 		out = append(out, p)
 	}
@@ -311,13 +321,16 @@ type patchRequest struct {
 	Brokers        map[int32]map[string]*string `json:"brokers"`
 	BrokerHeap     json.RawMessage              `json:"brokerHeap"`
 	ControllerHeap json.RawMessage              `json:"controllerHeap"`
-	Revision       *int64                       `json:"revision"`
-	DryRun         bool                         `json:"dryRun"`
+	// Logging replaces the limits of the Kafka logs; null restores the defaults.
+	Logging  json.RawMessage `json:"logging"`
+	Revision *int64          `json:"revision"`
+	DryRun   bool            `json:"dryRun"`
 }
 
 // apply merges the request into a configuration.
 func (p patchRequest) apply(d Desired) (Desired, error) {
-	out := Desired{Cluster: maps.Clone(d.Cluster), Brokers: cloneBrokers(d.Brokers), BrokerHeap: d.BrokerHeap, ControllerHeap: d.ControllerHeap}
+	out := Desired{Cluster: maps.Clone(d.Cluster), Brokers: cloneBrokers(d.Brokers), BrokerHeap: d.BrokerHeap, ControllerHeap: d.ControllerHeap,
+		Logging: d.Logging}
 	if out.Cluster == nil {
 		out.Cluster = map[string]string{}
 	}
@@ -348,6 +361,13 @@ func (p patchRequest) apply(d Desired) (Desired, error) {
 		if value != nil {
 			*heap.into = *value
 		}
+	}
+	if len(p.Logging) > 0 {
+		var limits *store.LogLimits
+		if err := json.Unmarshal(p.Logging, &limits); err != nil {
+			return out, errors.New(`logging: must be {"maxAgeDays": days, "maxFiles": files} or null`)
+		}
+		out.Logging = limits
 	}
 	return out, nil
 }

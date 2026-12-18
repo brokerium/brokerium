@@ -18,6 +18,7 @@ import (
 	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/kafkaconfig"
 	"github.com/brokerium/brokerium/internal/nodes"
+	"github.com/brokerium/brokerium/internal/store"
 )
 
 // Desired is the desired configuration of a cluster as the API shows and takes it.
@@ -30,6 +31,9 @@ type Desired struct {
 	// such as "-Xms1g -Xmx1g"; empty for the default.
 	BrokerHeap     string `json:"brokerHeap"`
 	ControllerHeap string `json:"controllerHeap"`
+	// Logging limits the rolled files of the Kafka application logs of the nodes; nil for the
+	// defaults, 7 days and 100 files of each log.
+	Logging *store.LogLimits `json:"logging"`
 }
 
 // Problem is a value of a configuration that cannot be applied. Broker is set for a value of one
@@ -64,6 +68,8 @@ type checker struct {
 	defaults map[string]nodes.Default
 	// heaps are the heap options the cluster settings name now: brokers and controllers.
 	heaps [2]string
+	// logging are the stored limits of the Kafka logs.
+	logging *store.LogLimits
 }
 
 // dynamicAlternatives are the dynamic keys that do what a static one does.
@@ -125,7 +131,27 @@ func (k checker) check(d Desired) (Desired, []Problem) {
 	if out.ControllerHeap, err = k.heap(d.ControllerHeap, k.heaps[1]); err != nil {
 		problems = append(problems, Problem{Key: "controllerHeap", Message: "the heap of the controllers: " + err.Error()})
 	}
+	if out.Logging, err = k.logLimits(d.Logging); err != nil {
+		problems = append(problems, Problem{Key: "logging", Message: "the limits of the Kafka logs: " + err.Error()})
+	}
 	return out, problems
+}
+
+// logLimits checks the limits of the Kafka logs; the defaults become nil.
+func (k checker) logLimits(l *store.LogLimits) (*store.LogLimits, error) {
+	if l == nil || *l == nodes.DefaultLogLimits() {
+		l = nil
+	} else if err := agentcfg.ValidateLogging(l.MaxAgeDays, l.MaxFiles); err != nil {
+		return nil, err
+	}
+	if k.static != nil && nodes.LogLimits(&store.KafkaConfiguration{Logging: l}) != nodes.LogLimits(&store.KafkaConfiguration{Logging: k.logging}) {
+		return nil, fmt.Errorf("the agents of the nodes write them: %w", k.static)
+	}
+	if l == nil {
+		return nil, nil
+	}
+	cp := *l
+	return &cp, nil
 }
 
 // heap checks heap options against the options the settings name now, which it keeps when both
