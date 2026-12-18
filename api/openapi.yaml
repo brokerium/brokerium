@@ -646,6 +646,41 @@ paths:
                   topic: { type: array, items: { $ref: "#/components/schemas/CatalogKey" } }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/configuration/new-cluster:
+    get:
+      tags: [clusters]
+      summary: Configuration of a cluster that Brokerium creates
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: viewer. Every broker key of the
+        catalog of a Kafka release with its section, type, default, documentation and update mode,
+        the keys Brokerium owns, and the defaults Brokerium renders for a new Docker or agent
+        cluster with that many brokers and combined nodes: the reliability values and, for Docker
+        clusters, the values and heaps of the lab. The forms that create clusters show it; the
+        configuration itself goes into `configuration` of `bootstrap-cluster`. A release without a
+        catalog of its own uses the closest older catalog and says so in `release.note`; releases
+        before Kafka 3.5 answer 409 `kafka_version`.
+      parameters:
+        - name: version
+          in: query
+          required: true
+          schema: { type: string, examples: ["4.4.0"] }
+        - name: provider
+          in: query
+          required: true
+          schema: { type: string, enum: [docker, agent] }
+        - name: brokers
+          in: query
+          description: Brokers and combined nodes of the new cluster.
+          schema: { type: integer, minimum: 1, default: 3 }
+      responses:
+        "200":
+          description: The keys and defaults of the new cluster.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewClusterConfiguration" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /api/v1/clusters/{id}/topics:
     post:
@@ -1265,7 +1300,9 @@ paths:
         Role: operator. Returns a `planned` operation with its plan and steps. Nothing changes
         in the cluster until the operation is confirmed. Plans expire after 15 minutes.
         Operations that change the nodes of a Docker cluster answer 409 `docker_unavailable`
-        while the server does not offer Docker clusters (`GET /api/v1/server`).
+        while the server does not offer Docker clusters (`GET /api/v1/server`). Parameters whose
+        values are refused one by one, such as the configuration of `bootstrap-cluster`, answer
+        400 `invalid_configuration` with `problems`.
       parameters: [{ $ref: "#/components/parameters/CSRF" }]
       requestBody:
         required: true
@@ -1285,7 +1322,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Operation" }
-        "400": { $ref: "#/components/responses/Error" }
+        "400":
+          description: Invalid parameters or plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigurationError" }
+        "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
   /api/v1/problems:
     get:
@@ -2492,19 +2534,8 @@ components:
         revision: { type: integer, format: int64, description: 0 before the first change. }
         updatedBy: { type: string }
         updatedAt: { type: string, format: date-time }
-        defaultHeaps:
-          type: object
-          properties:
-            broker: { type: string }
-            controller: { type: string }
-        sections:
-          type: array
-          items:
-            type: object
-            properties:
-              id: { type: string }
-              title: { type: string }
-              keys: { type: array, items: { type: string } }
+        defaultHeaps: { $ref: "#/components/schemas/DefaultHeaps" }
+        sections: { type: array, items: { $ref: "#/components/schemas/ConfigurationSection" } }
         keys: { type: array, items: { $ref: "#/components/schemas/ConfigurationKey" } }
         brokers:
           type: array
@@ -2536,6 +2567,32 @@ components:
               protocolMap: { type: string }
               interBrokerListener: { type: string }
               controllerListeners: { type: string }
+    DefaultHeaps:
+      type: object
+      description: The heaps of brokers (and combined nodes) and of controllers when the configuration sets none.
+      properties:
+        broker: { type: string }
+        controller: { type: string }
+        source:
+          type: string
+          enum: [lab]
+          description: lab for the heaps of the lab that Docker clusters keep; absent for the 1 GB of kafka-server-start.sh.
+    ConfigurationSection:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        keys: { type: array, items: { type: string } }
+    NewClusterConfiguration:
+      type: object
+      properties:
+        release: { $ref: "#/components/schemas/KafkaRelease" }
+        defaultHeaps: { $ref: "#/components/schemas/DefaultHeaps" }
+        sections: { type: array, items: { $ref: "#/components/schemas/ConfigurationSection" } }
+        keys:
+          type: array
+          description: Every broker key of the catalog; `current` is empty and `desired` absent.
+          items: { $ref: "#/components/schemas/ConfigurationKey" }
     ConfigurationPlan:
       type: object
       properties:
@@ -3151,8 +3208,32 @@ components:
             1, 2, ... for controllers and combined nodes (in Docker clusters controllers first)
             and 101, 102, ... for brokers in the given order. Combined nodes run broker and
             controller in one process: they are voters and brokers, and the plan warns about them.
-            The cluster connects to the advertised hosts of its brokers afterwards.
+            The cluster connects to the advertised hosts of its brokers afterwards. With Brokerium
+            Enterprise, feature `configuration`, the cluster can start with a Kafka configuration and
+            a cluster id of your choice; other builds and licenses answer 403 `license_required` for
+            them.
           properties:
+            configuration:
+              description: >-
+                The Kafka configuration the nodes start with, checked like PUT
+                /clusters/{id}/configuration against the catalog of `version`: static keys and the
+                heap are allowed, values of single brokers take the node ids of the new brokers, and
+                replication factors go up to the number of brokers and combined nodes. Empty values
+                keep the defaults that GET /configuration/new-cluster shows. The plan saves it as
+                revision 1 before any node is configured (`details.configuration`), audited as
+                `cluster.configuration`. Refused values answer 400 `invalid_configuration` with
+                `problems`.
+              allOf:
+                - { $ref: "#/components/schemas/DesiredConfiguration" }
+            kafkaClusterId:
+              type: string
+              pattern: "^[A-Za-z0-9_-]{22}$"
+              description: >-
+                The id the storage of every node is formatted with instead of a generated one: 16
+                bytes in unpadded base64url as `kafka-storage random-uuid` prints them, not the zero
+                id or the reserved id of the metadata topic, and not the id of a cluster Brokerium
+                knows or of data a host keeps. Refused ids answer 400 `invalid_configuration` with
+                a problem of the key `kafkaClusterId`.
             nodes:
               type: array
               description: >-
