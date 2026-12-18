@@ -9,8 +9,10 @@ import type {
   DashboardEdition,
   NavExtension,
   OverviewColumn,
+  PlanView,
   TopicAction,
   TopicTab,
+  UseConfigCatalog,
 } from '../lib/edition';
 
 export const dashboardEdition: DashboardEdition = { edition: 'community' };
@@ -26,3 +28,7 @@ export const overviewColumns: OverviewColumn[] = [];
 export const topicActions: TopicAction[] = [];
 
 export const topicTabs: TopicTab[] = [];
+
+export const planViews: PlanView[] = [];
+
+export const useConfigCatalog: UseConfigCatalog = () => undefined;

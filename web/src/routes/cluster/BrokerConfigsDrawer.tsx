@@ -41,6 +41,8 @@ export function BrokerConfigsDrawer({ brokerId, onClose }: BrokerConfigsDrawerPr
           {configs.error && <QueryError error={configs.error} onRetry={() => void configs.refetch()} />}
           {configs.data && (
             <ConfigTable
+              clusterId={clusterId}
+              scope="broker"
               configs={configs.data.configs}
               overrideSource="DYNAMIC_BROKER_CONFIG"
               editable={editable}

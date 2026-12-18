@@ -17,6 +17,7 @@ import {
 import { IconAlertOctagon, IconAlertTriangle, IconArrowRight, IconCrown } from '@tabler/icons-react';
 import { lazy, Suspense, useState } from 'react';
 
+import { planViews } from '@ee';
 import type { DistributionStats, OperationPlan, PartitionMove } from '../../api/types';
 import { type BrokerComparisonRow, compareDistributions, summarizeMoves } from '../../lib/distribution';
 import { formatBytes, formatNumber } from '../../lib/format';
@@ -192,14 +193,17 @@ export function MovesTable({ moves }: { moves: PartitionMove[] }) {
 interface PlanPreviewProps {
   plan: OperationPlan | undefined;
   irreversible: boolean;
+  /** The operation type, for the views that features of Brokerium Enterprise add to their plans. */
+  type?: string;
 }
 
 /** Plan of an operation: summary, warnings, numbers, before/after distribution and moves. */
-export function PlanPreview({ plan, irreversible }: PlanPreviewProps) {
+export function PlanPreview({ plan, irreversible, type }: PlanPreviewProps) {
   const moves = plan?.moves ?? [];
   const summary = summarizeMoves(moves);
   const rows = compareDistributions(plan?.before, plan?.after);
   const warnings = plan?.warnings ?? [];
+  const View = planViews.find((v) => v.type === type)?.Component;
   return (
     <Stack gap="md">
       {plan?.summary && <Text>{plan.summary}</Text>}
@@ -223,6 +227,7 @@ export function PlanPreview({ plan, irreversible }: PlanPreviewProps) {
       )}
       {rows.length > 0 && <BeforeAfter rows={rows} before={plan?.before} after={plan?.after} />}
       {moves.length > 0 && <MovesTable moves={moves} />}
+      {View && plan && <View plan={plan} />}
       {hasContent(plan?.details) && (
         <Accordion variant="contained">
           <Accordion.Item value="details">

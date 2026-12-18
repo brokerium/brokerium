@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: LicenseRef-Brokerium-Commercial
+
+import type { OperationPlan } from '../../api/types';
+import type { Availability } from '../../lib/capabilities';
+import type {
+  CatalogKey,
+  ConfigurationKey,
+  ConfigurationProblem,
+  CurrentValue,
+  DesiredConfiguration,
+  UpdateMode,
+} from '../api/configuration';
+
+/** Heap options as the form edits them: the sizes of -Xms and -Xmx, such as 1g. */
+export interface HeapForm {
+  xms: string;
+  xmx: string;
+}
+
+/** The values of the Configuration tab; an empty value stands for the default. */
+export interface ConfigurationForm {
+  cluster: Record<string, string>;
+  /** Values of single brokers, by node id. */
+  brokers: Record<string, Record<string, string>>;
+  brokerHeap: HeapForm;
+  controllerHeap: HeapForm;
+}
+
+/** Reads heap options such as "-Xms1g -Xmx2g". */
+export function parseHeap(heap: string): HeapForm {
+  const out: HeapForm = { xms: '', xmx: '' };
+  for (const option of heap.trim().split(/\s+/)) {
+    if (option.startsWith('-Xms')) out.xms = option.slice(4);
+    if (option.startsWith('-Xmx')) out.xmx = option.slice(4);
+  }
+  return out;
+}
+
+/** Writes heap options; empty when the form leaves both sizes to the default. */
+export function formatHeap(heap: HeapForm): string {
+  const xms = heap.xms.trim();
+  const xmx = heap.xmx.trim();
+  if (!xms && !xmx) return '';
+  return `-Xms${xms} -Xmx${xmx}`;
+}
+
+const SIZE = /^([1-9][0-9]*)([kKmMgG]?)$/;
+
+/** Bytes of a heap size such as 512m; undefined for anything else. */
+export function heapBytes(size: string): number | undefined {
+  const m = SIZE.exec(size.trim());
+  if (!m) return undefined;
+  const unit = { '': 1, k: 2 ** 10, m: 2 ** 20, g: 2 ** 30 }[m[2].toLowerCase()] ?? 1;
+  return Number(m[1]) * unit;
+}
+
+/** Why heap sizes cannot be used: both or neither, valid sizes, -Xms not above -Xmx, -Xmx of at least 256m. */
+export function heapError(heap: HeapForm): string | undefined {
+  const xms = heap.xms.trim();
+  const xmx = heap.xmx.trim();
+  if (!xms && !xmx) return undefined;
+  if (!xms || !xmx) return 'Set both the initial and the maximum heap, for example 1g and 1g';
+  const low = heapBytes(xms);
+  const high = heapBytes(xmx);
+  if (low === undefined || high === undefined) return 'Sizes are numbers with k, m or g, such as 512m';
+  if (low > high) return 'The initial heap is larger than the maximum';
+  if (high < 256 * 2 ** 20) return 'The maximum heap must be at least 256m';
+  return undefined;
+}
+
+export function formFromDesired(desired: DesiredConfiguration): ConfigurationForm {
+  const brokers: Record<string, Record<string, string>> = {};
+  for (const [id, values] of Object.entries(desired.brokers ?? {})) brokers[id] = { ...values };
+  return {
+    cluster: { ...(desired.cluster ?? {}) },
+    brokers,
+    brokerHeap: parseHeap(desired.brokerHeap),
+    controllerHeap: parseHeap(desired.controllerHeap),
+  };
+}
+
+function trimmedValues(values: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values)) {
+    const v = value.trim();
+    if (v !== '') out[key] = v;
+  }
+  return out;
+}
+
+/** The configuration the form stands for: trimmed values, without empty ones. */
+export function desiredFromForm(form: ConfigurationForm): DesiredConfiguration {
+  const brokers: Record<string, Record<string, string>> = {};
+  for (const [id, values] of Object.entries(form.brokers)) {
+    const kept = trimmedValues(values);
+    if (Object.keys(kept).length > 0) brokers[id] = kept;
+  }
+  return {
+    cluster: trimmedValues(form.cluster),
+    brokers,
+    brokerHeap: formatHeap(form.brokerHeap),
+    controllerHeap: formatHeap(form.controllerHeap),
+  };
+}
+
+function sameValues(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => b[k] === a[k]);
+}
+
+export function sameDesired(a: DesiredConfiguration, b: DesiredConfiguration): boolean {
+  const ids = new Set([...Object.keys(a.brokers ?? {}), ...Object.keys(b.brokers ?? {})]);
+  return (
+    sameValues(a.cluster ?? {}, b.cluster ?? {}) &&
+    [...ids].every((id) => sameValues(a.brokers?.[id] ?? {}, b.brokers?.[id] ?? {})) &&
+    a.brokerHeap === b.brokerHeap &&
+    a.controllerHeap === b.controllerHeap
+  );
+}
+
+/** Keys whose value differs between two configurations, for the cluster and for single brokers. */
+export function changedKeys(a: DesiredConfiguration, b: DesiredConfiguration): string[] {
+  const out = new Set<string>();
+  const compare = (x: Record<string, string>, y: Record<string, string>, label: (k: string) => string) => {
+    for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (x[k] !== y[k]) out.add(label(k));
+  };
+  compare(a.cluster ?? {}, b.cluster ?? {}, (k) => k);
+  for (const id of new Set([...Object.keys(a.brokers ?? {}), ...Object.keys(b.brokers ?? {})])) {
+    compare(a.brokers?.[id] ?? {}, b.brokers?.[id] ?? {}, (k) => `${k} (broker ${id})`);
+  }
+  if (a.brokerHeap !== b.brokerHeap) out.add('heap of the brokers');
+  if (a.controllerHeap !== b.controllerHeap) out.add('heap of the controllers');
+  return [...out].sort();
+}
+
+const INTEGER_BITS: Record<string, bigint> = { short: 16n, int: 32n, long: 64n };
+const CLASS_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$/;
+
+/** Why a value does not fit the type of its key, as the server checks it; undefined when it fits. */
+export function valueError(key: Pick<CatalogKey, 'type'>, raw: string): string | undefined {
+  const value = raw.trim();
+  if (value === '') return undefined;
+  if (value.includes('\\')) return 'server.properties reads \\ as an escape, so values cannot contain it';
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return 'Control characters are not allowed';
+  const bits = INTEGER_BITS[key.type];
+  if (bits !== undefined) {
+    if (!/^-?[0-9]+$/.test(value)) return 'A whole number';
+    const n = BigInt(value);
+    const limit = 1n << (bits - 1n);
+    return n < -limit || n >= limit ? `A whole number from ${-limit} to ${limit - 1n}` : undefined;
+  }
+  switch (key.type) {
+    case 'boolean':
+      return /^(true|false)$/i.test(value) ? undefined : 'true or false';
+    case 'double':
+      return Number.isFinite(Number(value)) ? undefined : 'A number such as 0.5';
+    case 'list':
+      return value.split(',').some((item) => item.trim() === '') ? 'The list has an empty item' : undefined;
+    case 'class':
+      return CLASS_NAME.test(value) ? undefined : 'The name of a Java class such as org.example.Policy';
+    default:
+      return undefined;
+  }
+}
+
+/** Whether the form may set a key, and why not. */
+export function keyAvailability(key: ConfigurationKey, staticAllowed: boolean, staticReason?: string): Availability {
+  if (key.owned) return { allowed: false, reason: `Brokerium sets ${key.name} from ${key.owned}` };
+  if (key.sensitive || key.type === 'password') {
+    return { allowed: false, reason: `${key.name} holds a secret, which the configuration does not keep` };
+  }
+  if (key.readOnly && !staticAllowed) {
+    return { allowed: false, reason: `Static keys change in server.properties: ${staticReason ?? 'not on this cluster'}` };
+  }
+  return { allowed: true };
+}
+
+/** How a key changes, in the words of the Configuration tab. */
+export function updateModeLabel(mode: UpdateMode | undefined): string {
+  switch (mode) {
+    case 'read-only':
+      return 'static, restarts the nodes';
+    case 'per-broker':
+      return 'dynamic, per broker';
+    case 'cluster-wide':
+      return 'dynamic, no restart';
+    case undefined:
+      return 'unknown';
+    default: {
+      const exhaustive: never = mode;
+      return exhaustive;
+    }
+  }
+}
+
+/** The value a key gets when the configuration sets none, and where it comes from. */
+export function defaultOf(key: ConfigurationKey, line: string): { value: string | null; source: string } {
+  if (key.brokerium) {
+    const source = key.brokerium.source;
+    switch (source) {
+      case 'reliability':
+        return { value: key.brokerium.value, source: 'default of Brokerium for reliability' };
+      case 'lab':
+        return { value: key.brokerium.value, source: 'value of the lab of Docker clusters' };
+      default: {
+        const exhaustive: never = source;
+        return exhaustive;
+      }
+    }
+  }
+  return { value: key.default, source: `default of Kafka ${line}` };
+}
+
+/** Names a source of DescribeConfigs, such as DYNAMIC_DEFAULT_BROKER_CONFIG. */
+export function sourceLabel(source: string): string {
+  switch (source) {
+    case 'DYNAMIC_BROKER_CONFIG':
+      return 'dynamic for the broker';
+    case 'DYNAMIC_DEFAULT_BROKER_CONFIG':
+      return 'dynamic for the cluster';
+    case 'STATIC_BROKER_CONFIG':
+      return 'server.properties';
+    case 'DEFAULT_CONFIG':
+      return 'default';
+    default:
+      return source.replace(/_CONFIG$/, '').replaceAll('_', ' ').toLowerCase();
+  }
+}
+
+/** Sums up what the brokers report for a key: one value, or the values with their brokers. */
+export function currentSummary(current: CurrentValue[], brokers: number): string {
+  if (current.length === 0) return 'not reported';
+  const show = (c: CurrentValue) => `${c.value ?? 'hidden'} (${sourceLabel(c.source)})`;
+  if (current.length === 1 && current[0].brokers.length === brokers) return show(current[0]);
+  return current.map((c) => `${show(c)} on ${c.brokers.join(', ')}`).join('; ');
+}
+
+/** The keys that match a search in their name or documentation; onlySet keeps the keys the form sets. */
+export function filterKeys(
+  keys: ConfigurationKey[],
+  query: string,
+  onlySet: boolean,
+  form: ConfigurationForm,
+): ConfigurationKey[] {
+  const q = query.trim().toLowerCase();
+  const set = (name: string) =>
+    (form.cluster[name] ?? '') !== '' || Object.values(form.brokers).some((values) => (values[name] ?? '') !== '');
+  return keys.filter(
+    (k) =>
+      (!onlySet || set(k.name)) &&
+      (!q || k.name.toLowerCase().includes(q) || k.documentation.toLowerCase().includes(q)),
+  );
+}
+
+/** The problems the server found, by key for the whole cluster and by "key@broker" for one broker. */
+export function problemsByField(problems: ConfigurationProblem[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of problems) out[p.broker === undefined ? p.key : `${p.key}@${p.broker}`] = p.message;
+  return out;
+}
+
+/** The problems in the body of an answer 400 invalid_configuration. */
+export function problemsOf(body: unknown): ConfigurationProblem[] {
+  if (typeof body !== 'object' || body === null || !('problems' in body) || !Array.isArray(body.problems)) return [];
+  return body.problems.filter(
+    (p): p is ConfigurationProblem => typeof p === 'object' && p !== null && typeof p.key === 'string' && typeof p.message === 'string',
+  );
+}
+
+/** dynamic keys change at runtime, static keys and the heap with a restart of the nodes. */
+export type ChangeKind = 'dynamic' | 'static' | 'heap';
+
+/** A change in the plan of apply-configuration. */
+export interface ConfigurationChange {
+  key: string;
+  broker?: number;
+  from: string;
+  to: string;
+  kind: ChangeKind;
+  note?: string;
+}
+
+function isChangeKind(v: unknown): v is ChangeKind {
+  return v === 'dynamic' || v === 'static' || v === 'heap';
+}
+
+/** The changes of a plan of apply-configuration, from its details. */
+export function planChanges(plan: OperationPlan): ConfigurationChange[] {
+  const raw = plan.details?.changes;
+  if (!Array.isArray(raw)) return [];
+  const out: ConfigurationChange[] = [];
+  for (const c of raw) {
+    if (typeof c !== 'object' || c === null) continue;
+    const { key, broker, from, to, kind, note } = c as Record<string, unknown>;
+    if (typeof key !== 'string' || typeof from !== 'string' || typeof to !== 'string' || !isChangeKind(kind)) continue;
+    out.push({
+      key,
+      from,
+      to,
+      kind,
+      ...(typeof broker === 'number' ? { broker } : {}),
+      ...(typeof note === 'string' ? { note } : {}),
+    });
+  }
+  return out;
+}
+
+/** The nodes a plan of apply-configuration restarts, from its details. */
+export function planRestarts(plan: OperationPlan): string[] {
+  const raw = plan.details?.restart;
+  return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
+}
+
+export function changeKindLabel(kind: ChangeKind): string {
+  switch (kind) {
+    case 'dynamic':
+      return 'dynamic, no restart';
+    case 'static':
+      return 'static, rolling restart';
+    case 'heap':
+      return 'heap, rolling restart';
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
+export function changeKindColor(kind: ChangeKind): string {
+  switch (kind) {
+    case 'dynamic':
+      return 'cyan';
+    case 'static':
+    case 'heap':
+      return 'grape';
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
+/** The name of a heap in a plan. */
+export function changeKeyLabel(key: string): string {
+  switch (key) {
+    case 'brokerHeap':
+      return 'heap of the brokers';
+    case 'controllerHeap':
+      return 'heap of the controllers';
+    default:
+      return key;
+  }
+}

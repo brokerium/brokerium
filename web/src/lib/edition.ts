@@ -2,11 +2,12 @@
 //
 // Exports of the edition module @ee: src/ee in Enterprise builds (VITE_EDITION=enterprise),
 // src/ee-community otherwise. Both modules export dashboardEdition, enterpriseRoutes,
-// navExtensions, clusterTabs, overviewColumns, topicActions and topicTabs with these types.
+// navExtensions, clusterTabs, overviewColumns, topicActions, topicTabs, planViews and
+// useConfigCatalog with these types.
 
 import type { ComponentType } from 'react';
 
-import type { Edition } from '../api/types';
+import type { Edition, OperationPlan } from '../api/types';
 
 /** The edition the dashboard was built for. */
 export interface DashboardEdition {
@@ -61,3 +62,28 @@ export interface TopicTab {
   label: string;
   Component: ComponentType<{ clusterId: string; topic: string; partitionCount: number }>;
 }
+
+/** Shows the plan of an Enterprise operation type in the plan preview, above its details. */
+export interface PlanView {
+  /** The operation type. */
+  type: string;
+  Component: ComponentType<{ plan: OperationPlan }>;
+}
+
+/** What the catalog of the Kafka release of a cluster tells about a configuration key. */
+export interface ConfigKeyInfo {
+  /** The default of the release; null for keys without one. */
+  default: string | null;
+  documentation: string;
+  /** Changes only in server.properties and takes effect when the broker restarts. */
+  readOnly: boolean;
+}
+
+export type ConfigScope = 'broker' | 'topic';
+
+/**
+ * Hook of the configuration tables of brokers and topics: the keys of the catalog of the cluster,
+ * or undefined while it loads and in editions or licenses without the feature. Every render of a
+ * table calls it.
+ */
+export type UseConfigCatalog = (clusterId: string, scope: ConfigScope) => ReadonlyMap<string, ConfigKeyInfo> | undefined;
