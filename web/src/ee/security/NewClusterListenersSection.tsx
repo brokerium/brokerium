@@ -228,13 +228,23 @@ interface NewClusterListenersSectionProps {
   /** Why the server refused the listeners, the security or an upload. */
   refused?: string;
   onChange: Update;
+  /** Set to edit the listeners of a running cluster for change-listeners. */
+  running?: RunningCluster;
+}
+
+/** What the editor of the listeners of a running cluster knows about it. */
+export interface RunningCluster {
+  /** The PLAIN users whose passwords the cluster has: an empty password keeps them. */
+  users: string[];
+  /** The certificates of TLS listeners keep their source while the cluster has TLS listeners. */
+  certificatesFixed: boolean;
 }
 
 /**
  * The listeners, ports, bind addresses, TLS and SASL of a cluster that Brokerium creates (ADR 0026),
  * in the forms that create clusters.
  */
-export function NewClusterListenersSection({ provider, hosts, form, errors, refused, onChange }: NewClusterListenersSectionProps) {
+export function NewClusterListenersSection({ provider, hosts, form, errors, refused, onChange, running }: NewClusterListenersSectionProps) {
   const ls = form.listeners;
   const tls = usesTls(ls);
   const sasl = ls.clients.some(isSasl);
@@ -283,15 +293,17 @@ export function NewClusterListenersSection({ provider, hosts, form, errors, refu
             <Text fw={600}>Listeners and security</Text>
             <EnterpriseBadge size="xs" />
           </Group>
-          <SegmentedControl
-            size="xs"
-            value={form.custom ? 'custom' : 'default'}
-            onChange={(v) => onChange((f) => ({ ...f, custom: v === 'custom' }))}
-            data={[
-              { value: 'default', label: 'Apache Kafka defaults' },
-              { value: 'custom', label: 'Choose' },
-            ]}
-          />
+          {!running && (
+            <SegmentedControl
+              size="xs"
+              value={form.custom ? 'custom' : 'default'}
+              onChange={(v) => onChange((f) => ({ ...f, custom: v === 'custom' }))}
+              data={[
+                { value: 'default', label: 'Apache Kafka defaults' },
+                { value: 'custom', label: 'Choose' },
+              ]}
+            />
+          )}
         </Group>
         {!form.custom ? (
           <Text size="sm" c="dimmed">
@@ -371,7 +383,7 @@ export function NewClusterListenersSection({ provider, hosts, form, errors, refu
               />
               <NumberInput
                 label="Controller port"
-                description={`Listener ${CONTROLLER_LISTENER}`}
+                description={running ? 'Another port or protocol moves the controllers to a new listener' : `Listener ${CONTROLLER_LISTENER}`}
                 value={ls.controller.port}
                 onChange={(v) => setListeners((l) => ({ ...l, controller: { ...l.controller, port: Number(v) || 0 } }))}
                 error={errors['controller.port']}
@@ -442,7 +454,14 @@ export function NewClusterListenersSection({ provider, hosts, form, errors, refu
               </>
             )}
 
-            {tls && (
+            {tls && running?.certificatesFixed && (
+              <Text size="sm">
+                The certificates of the TLS listeners keep coming from{' '}
+                {form.certificates === 'brokerium' ? 'the Kafka CA of Brokerium' : form.certificates === 'ca' ? 'your CA' : 'your uploads'}; new
+                listeners get them from there.
+              </Text>
+            )}
+            {tls && !running?.certificatesFixed && (
               <>
                 <Radio.Group
                   label="Certificates"
@@ -518,9 +537,15 @@ export function NewClusterListenersSection({ provider, hosts, form, errors, refu
 
             {sasl && (
               <>
-                <SubTitle description="SASL users the cluster starts with besides brokerium-admin and brokerium-broker: SCRAM users for the SCRAM mechanisms of the client listeners, created when the storage is formatted, and PLAIN users in the JAAS configuration of the listeners. Grant them ACLs afterwards.">
-                  Users
-                </SubTitle>
+                {running ? (
+                  <SubTitle description="Users that PLAIN checks besides brokerium-admin and brokerium-broker, in the JAAS configuration of the listeners: the nodes restart with them. An empty password keeps the current one. SCRAM users are in SCRAM users.">
+                    PLAIN users
+                  </SubTitle>
+                ) : (
+                  <SubTitle description="SASL users the cluster starts with besides brokerium-admin and brokerium-broker: SCRAM users for the SCRAM mechanisms of the client listeners, created when the storage is formatted, and PLAIN users in the JAAS configuration of the listeners. Grant them ACLs afterwards.">
+                    Users
+                  </SubTitle>
+                )}
                 {form.users.map((u, i) => (
                   <Group key={i} align="flex-start" gap="xs">
                     <TextInput
@@ -537,7 +562,7 @@ export function NewClusterListenersSection({ provider, hosts, form, errors, refu
                     />
                     <PasswordInput
                       aria-label={`Password of ${u.name || 'the user'}`}
-                      placeholder="password"
+                      placeholder={running?.users.includes(u.name) ? 'unchanged' : 'password'}
                       value={u.password}
                       onChange={(e) => {
                         const password = e.currentTarget.value;

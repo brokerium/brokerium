@@ -113,6 +113,8 @@ func (m *Manager) StepKinds() map[string]ops.StepFunc {
 		KindInstallExporter:   m.stepInstallExporter,
 		KindCleanExporter:     m.stepCleanExporter,
 		KindSaveConfiguration: m.stepSaveConfiguration,
+		KindSaveListeners:     m.stepSaveListeners,
+		KindWaitVoters:        m.stepWaitVoters,
 
 		KindStrimziScale:    m.stepStrimziScale,
 		KindStrimziWaitPool: m.stepStrimziWaitPool,
@@ -880,9 +882,11 @@ func (m *Manager) stepAddVoter(ctx context.Context, x *ops.Exec, raw json.RawMes
 	}
 	s := settingsOf(x.Cluster)
 	host := advertised(x, a, n)
-	port := controllerPortOf(s, x.Cluster.Provider == store.ProviderDocker)
-	if err := x.Client.AddRaftVoter(ctx, s.KafkaClusterID, a.NodeID, dir,
-		[]kafka.Endpoint{{Name: ControllerListener, Host: host, Port: int32(port)}}); err != nil { //nolint:gosec // ports are below 65536
+	var endpoints []kafka.Endpoint
+	for _, l := range listenersOf(s, x.Cluster.Provider == store.ProviderDocker).controllers() {
+		endpoints = append(endpoints, kafka.Endpoint{Name: l.Name, Host: host, Port: int32(l.Port)}) //nolint:gosec // ports are below 65536
+	}
+	if err := x.Client.AddRaftVoter(ctx, s.KafkaClusterID, a.NodeID, dir, endpoints); err != nil {
 		return nil, err
 	}
 	return map[string]any{"nodeId": a.NodeID, "directoryId": dir, "host": host}, nil
@@ -1024,10 +1028,14 @@ func (m *Manager) stepSyncBootstrap(ctx context.Context, x *ops.Exec, raw json.R
 	if len(servers) == 0 {
 		return map[string]any{"skipped": "no managed brokers"}, nil
 	}
-	s.ControllerBootstrapServers = nil
-	for _, c := range mn.controllers {
-		if c.KafkaNodeID != nil {
-			s.ControllerBootstrapServers = append(s.ControllerBootstrapServers, m.controllerAddress(s, docker, c.Role, hostOf(docker, c), *c.KafkaNodeID))
+	// While change-listeners moves the controller listener, Brokerium keeps connecting to the
+	// controllers on the one it connected to, until it moves its connection.
+	if t := listenersOf(s, docker).Transition; t == nil || t.Controller == nil {
+		s.ControllerBootstrapServers = nil
+		for _, c := range mn.controllers {
+			if c.KafkaNodeID != nil {
+				s.ControllerBootstrapServers = append(s.ControllerBootstrapServers, m.controllerAddress(s, docker, c.Role, hostOf(docker, c), *c.KafkaNodeID))
+			}
 		}
 	}
 	return m.stepSetSettings(ctx, x, mustJSON(NodeArgs{BootstrapServers: servers, Settings: &s}))

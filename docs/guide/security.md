@@ -157,8 +157,9 @@ listeners, ports, bind addresses, TLS and SASL of your choice
 **Create on hosts with agents** and **Create in Docker** chooses them, and `bootstrap-cluster`
 takes them as `listeners` and `security`
 ([creating clusters with listeners](clusters.md#listeners-tls-and-sasl-of-new-clusters)). The
-Community edition refuses them with 403 `license_required`. Clusters keep the listeners they were
-created with: moving a running cluster to other listeners (`change-listeners`) is planned.
+Community edition refuses them with 403 `license_required`. Running clusters move to other
+listeners and PLAIN users in phases with `change-listeners`
+([changing the listeners of a running cluster](#changing-the-listeners-of-a-running-cluster)).
 
 ### Listeners
 
@@ -168,8 +169,8 @@ created with: moving a running cluster to other listeners (`change-listeners`) i
   `SCRAM-SHA-512`) and for TLS listeners whether clients present certificates (`clientAuth`:
   `none`, `requested` or `required`, as `ssl.client.auth`).
 - **Inter-broker listener**: the client listener that brokers connect to each other on.
-- **Controller listener**: `CONTROLLER` with its port and `PLAINTEXT`, SASL with `PLAIN`, or
-  `SSL` with client certificates. SCRAM is refused there: controllers cannot check SCRAM
+- **Controller listener**: `CONTROLLER`, or another name after `change-listeners` moved it, with
+  its port and `PLAINTEXT`, SASL with `PLAIN`, or `SSL` with client certificates. SCRAM is refused there: controllers cannot check SCRAM
   credentials when they connect to each other, since these live in the metadata log they have not
   read yet (KAFKA-15513).
 - **Bind addresses**: the listeners of a node bind to `0.0.0.0` or, on agent clusters, to one of
@@ -224,7 +225,9 @@ their passwords are uploaded first with `PUT /api/v1/clusters/{id}/security/uplo
   like in any cluster.
 - **PLAIN**: Kafka checks PLAIN passwords against the JAAS configuration of the listener, which
   Brokerium renders with these users when the cluster is created. The plan warns about `PLAIN`
-  without TLS, since anyone on the network can read the passwords.
+  without TLS, since anyone on the network can read the passwords. On a running cluster,
+  `security.users` are its PLAIN users: `change-listeners` adds, changes and removes them with a
+  rolling restart, after their new passwords were uploaded.
 
 ### Authorization
 
@@ -254,6 +257,63 @@ client certificate issued for it, and trusts the CA of the cluster; listeners wi
 authentication serve only when no client listener authenticates. When Brokerium can authenticate
 on none of the client listeners, for example because they accept only certificates you uploaded,
 the plan is refused.
+
+### Changing the listeners of a running cluster
+
+`change-listeners` (Enterprise feature `security`) moves a cluster whose nodes Brokerium runs to
+other listeners, ports, protocols, mechanisms, client authentication, bind addresses,
+inter-broker and controller listener and PLAIN users. **Change listeners** in the Security tab
+edits the listeners of the cluster with the controls of the creation forms and opens the plan;
+the API takes the whole target as `listeners` and `security`, like `bootstrap-cluster`. The plan
+shows the phases with the nodes each one restarts. Each phase stores the listeners it moves to,
+restarts one at a time the nodes whose `server.properties` change, behind health gates, and
+marks them applied:
+
+1. **add**: the new listeners next to the old ones. Listeners that keep their name widen here:
+   new SASL mechanisms, less strict client authentication, new PLAIN users and passwords.
+2. **switch**: the inter-broker listener and the controller listener.
+3. **register**: the connection of Brokerium moves to the listener it can authenticate on best
+   (see above), and its connection to the controllers to the controller listener.
+4. **remove**: the old listeners go, and listeners that keep their name narrow to their new
+   mechanisms and client authentication.
+
+Clients outside Brokerium move to the new listeners between the first and the last phase; the
+plan names the listeners that the last phase removes. Until then `User:ANONYMOUS` stays a super
+user where it was one, so that clients without authentication keep working, and the super users
+of the old and the new listeners stay super users. A phase that changes no `server.properties`
+restarts nothing, and phases that nothing needs are left out. Cancelling leaves the cluster on
+the stored listeners of the last phase, which every node reaches the others on and which every
+operation renders; the next `change-listeners` first restarts the nodes that the cancelled phase
+did not reach. A listener that changes its port or protocol needs a new name: the old one stays
+until the last phase.
+
+- **Certificates** of new TLS listeners come from the Kafka CA, or from your CA or node
+  certificates uploaded before the first TLS listener; once the cluster has TLS listeners their
+  source stays.
+- **SCRAM**: Brokerium creates SCRAM credentials for `brokerium-admin` for every SCRAM mechanism
+  of the listeners and for `brokerium-broker` when the brokers log in with SCRAM, before the
+  nodes restart with them. SCRAM users of clients are added in the Security tab, before or after
+  the change.
+- **PLAIN users**: `PUT /api/v1/clusters/{id}/security/uploads` with `users` keeps the new
+  passwords of a running cluster aside (`pendingUsers` of `GET /security`) until
+  `change-listeners` gives them to the nodes in its first phase; users left out of
+  `security.users` are removed. Until every broker has restarted, a user with a new password logs
+  in with it on the brokers that restarted and with the old one on the others.
+- **Controller listener**: a new port or protocol needs a new name, such as `CONTROLLER_SSL`; the
+  controllers listen on both until the last phase. The voters announce the new listener to the
+  quorum when they restart (UpdateRaftVoter, KIP-853), and before the nodes switch to it the
+  operation waits until every voter has. This needs a dynamic quorum and Kafka 4.1 or later on
+  every node: in the lab, voters of Kafka 3.9 and 4.0 did not all announce the new listener, and
+  the quorum lost its leader when the nodes switched to it. A static quorum keeps its controller
+  listener: migrate it to a dynamic one first (**Migrate quorum**). Docker clusters keep it too
+  when the server runs outside the lab network, since it reaches the controllers through the port
+  their containers publish.
+- **Docker clusters** publish the listener Brokerium connects to as `EXTERNAL`: it takes the
+  security of the new listener in the register phase, which restarts the brokers right after
+  Brokerium moved its connection.
+
+The audit log records each stored phase as `cluster.listeners`, with the names of listeners and
+users, never secrets.
 
 ### Secrets
 

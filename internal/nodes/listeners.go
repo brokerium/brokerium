@@ -80,11 +80,50 @@ type Listeners struct {
 	Clients []Listener `json:"clients"`
 	// InterBroker names the client listener that brokers connect to each other on.
 	InterBroker string `json:"interBroker"`
-	// Controller is the listener of controllers and combined nodes, named CONTROLLER.
+	// Controller is the listener of controllers and combined nodes, CONTROLLER unless the cluster
+	// moved to another one.
 	Controller Listener `json:"controller"`
 	// Bind maps the ids of agent nodes to the address their listeners bind to instead of 0.0.0.0.
 	Bind map[string]string `json:"bind,omitempty"`
+	// Transition is set while change-listeners moves the cluster to other listeners.
+	Transition *Transition `json:"transition,omitempty"`
 }
+
+// Phases of change-listeners, in their order.
+const (
+	PhaseAdd      = "add"
+	PhaseSwitch   = "switch"
+	PhaseRegister = "register"
+	PhaseRemove   = "remove"
+)
+
+// Transition describes listeners between two phases of change-listeners: the old and the new
+// listeners next to each other, so that nodes and clients of either keep working.
+type Transition struct {
+	// Phase is the last phase that the listeners come from.
+	Phase string `json:"phase"`
+	// Partial tells that not every node has restarted with these listeners yet.
+	Partial bool `json:"partial,omitempty"`
+	// Leaving are the client listeners that the cluster keeps until their clients have moved.
+	Leaving []string `json:"leaving,omitempty"`
+	// Controller is a second controller listener that the controllers listen on: the new one
+	// until the nodes switch to it, the old one after that.
+	Controller *Listener `json:"controller,omitempty"`
+	// Registration names the client listener Brokerium connects to while the listeners change.
+	Registration string `json:"registration,omitempty"`
+	// SuperUsers are the kinds of principals that stay super users while the listeners change:
+	// those of the listeners before and after the change.
+	SuperUsers []string `json:"superUsers,omitempty"`
+}
+
+// Kinds of principals that are super users of a cluster with listeners.
+const (
+	superAnonymous        = "anonymous"
+	superAdmin            = "admin"
+	superBroker           = "broker"
+	superAdminCertificate = "adminCertificate"
+	superNodeCertificates = "nodeCertificates"
+)
 
 // Security are the choices of a cluster about certificates and authorization; the passwords of
 // its users and the keys are sealed in its security material.
@@ -185,22 +224,71 @@ func (l Listener) mechanism() string {
 
 // interBroker returns the inter-broker listener.
 func (ls Listeners) interBroker() Listener {
+	l, _ := ls.client(ls.InterBroker)
+	return l
+}
+
+// client returns the client listener called name.
+func (ls Listeners) client(name string) (Listener, bool) {
 	for _, l := range ls.Clients {
-		if l.Name == ls.InterBroker {
-			return l
+		if l.Name == name {
+			return l, true
 		}
 	}
-	return Listener{}
+	return Listener{}, false
 }
+
+// controllers are the controller listeners: the one the nodes connect to first, then the second
+// one of a transition.
+func (ls Listeners) controllers() []Listener {
+	out := []Listener{ls.Controller}
+	if t := ls.Transition; t != nil && t.Controller != nil {
+		out = append(out, *t.Controller)
+	}
+	return out
+}
+
+// isController reports whether name is a controller listener.
+func (ls Listeners) isController(name string) bool {
+	return slices.ContainsFunc(ls.controllers(), func(l Listener) bool { return l.Name == name })
+}
+
+// superUsers are the kinds of principals that the listeners make super users: User:ANONYMOUS
+// while the nodes connect to each other without authentication, the users of Brokerium and of the
+// brokers, and the certificates of Brokerium and of the nodes where they authenticate with them.
+func (ls Listeners) superUsers(canIssue bool) []string {
+	kinds := map[string]bool{
+		superAnonymous:        !ls.authenticated() || !ls.interBroker().authenticatesNodes() || !ls.Controller.authenticatesNodes(),
+		superAdmin:            ls.usesSASL(),
+		superBroker:           ls.brokerUser(),
+		superAdminCertificate: ls.adminCertificate(canIssue),
+		superNodeCertificates: ls.nodeCertificates(),
+	}
+	if ls.Transition != nil {
+		for _, k := range ls.Transition.SuperUsers {
+			kinds[k] = true
+		}
+	}
+	var out []string
+	for _, k := range []string{superAnonymous, superAdmin, superBroker, superAdminCertificate, superNodeCertificates} {
+		if kinds[k] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// HasTLS reports whether a listener has TLS, so that the nodes have certificates.
+func (ls Listeners) HasTLS() bool { return ls.usesTLS() }
 
 // usesTLS reports whether a listener has TLS, so that the nodes need certificates.
 func (ls Listeners) usesTLS() bool {
-	return ls.Controller.tls() || slices.ContainsFunc(ls.Clients, Listener.tls)
+	return slices.ContainsFunc(ls.controllers(), Listener.tls) || slices.ContainsFunc(ls.Clients, Listener.tls)
 }
 
 // usesSASL reports whether a listener has SASL.
 func (ls Listeners) usesSASL() bool {
-	return ls.Controller.sasl() || slices.ContainsFunc(ls.Clients, Listener.sasl)
+	return slices.ContainsFunc(ls.controllers(), Listener.sasl) || slices.ContainsFunc(ls.Clients, Listener.sasl)
 }
 
 // authenticated reports whether a client listener authenticates its clients, which turns on
@@ -217,7 +305,7 @@ func (ls Listeners) nodeCertificates() bool {
 
 // brokerUser reports whether nodes authenticate to each other as BrokerUser.
 func (ls Listeners) brokerUser() bool {
-	return ls.interBroker().sasl() || ls.Controller.sasl()
+	return ls.interBroker().sasl() || slices.ContainsFunc(ls.controllers(), Listener.sasl)
 }
 
 // scramMechanisms are the SCRAM mechanisms of the client listeners.
@@ -237,9 +325,14 @@ func (ls Listeners) scramMechanisms() []string {
 	return out
 }
 
-// registration is the client listener Brokerium connects to, the first one with the highest
-// registrationRank; false when it can use none.
+// registration is the client listener Brokerium connects to: the one of a transition, else the
+// first one with the highest registrationRank; false when it can use none.
 func (ls Listeners) registration(canIssue bool) (Listener, bool) {
+	if t := ls.Transition; t != nil && t.Registration != "" {
+		if l, ok := ls.client(t.Registration); ok {
+			return l, true
+		}
+	}
 	authenticated := ls.authenticated()
 	best, bestRank := Listener{}, 0
 	for _, l := range ls.Clients {
@@ -296,8 +389,8 @@ func (ls Listeners) published(canIssue bool) Listener {
 	return reg
 }
 
-// node returns the listeners of a node of a role, the controller listener last. Brokers have the
-// controller listener too: they connect to the controllers through it.
+// node returns the listeners of a node of a role, the controller listeners last. Brokers have the
+// controller listeners too: they connect to the controllers through them.
 func (ls Listeners) node(role string, docker, canIssue bool) []Listener {
 	var out []Listener
 	if runsBroker(role) {
@@ -306,7 +399,7 @@ func (ls Listeners) node(role string, docker, canIssue bool) []Listener {
 			out = append(out, ls.published(canIssue))
 		}
 	}
-	return append(out, ls.Controller)
+	return append(out, ls.controllers()...)
 }
 
 var listenerNameRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,31}$`)
@@ -346,6 +439,9 @@ func ValidateListeners(ls Listeners, docker bool) error {
 		}
 		names[l.Name] = true
 	}
+	if names[ls.Controller.Name] {
+		return fmt.Errorf("listeners.controller: %s is the name of a client listener", ls.Controller.Name)
+	}
 	if !names[ls.InterBroker] {
 		return fmt.Errorf("listeners.interBroker: %q is none of the client listeners", ls.InterBroker)
 	}
@@ -362,13 +458,11 @@ func ValidateListeners(ls Listeners, docker bool) error {
 
 func validateListener(l Listener, controller, docker bool) error {
 	switch {
-	case controller && l.Name != ControllerListener && l.Name != "":
-		return fmt.Errorf("the controller listener is called %s", ControllerListener)
-	case !controller && !listenerNameRe.MatchString(l.Name):
+	case !listenerNameRe.MatchString(l.Name):
 		return fmt.Errorf("name %q: use 1 to 32 capital letters, digits and '_', starting with a letter", l.Name)
 	case !controller && l.Name == ControllerListener:
 		return fmt.Errorf("%s is the name of the controller listener", ControllerListener)
-	case !controller && docker && l.Name == externalListener:
+	case docker && l.Name == externalListener:
 		return fmt.Errorf("%s is the listener that Docker nodes publish on localhost", externalListener)
 	case l.Port < minListenerPort || l.Port > 65535:
 		return fmt.Errorf("port %d: use %d to 65535", l.Port, minListenerPort)
