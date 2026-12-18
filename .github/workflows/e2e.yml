@@ -2,7 +2,8 @@ name: e2e
 
 # Lab scenarios against a real server and PostgreSQL in four parallel jobs: api (scenarios against
 # the lab cluster beta and a small Docker cluster, then agents behind a TLS-terminating proxy),
-# docker-clusters (scenarios that create Docker clusters with the Docker provider), zookeeper (the
+# docker-clusters (scenarios that create Docker clusters with the Docker provider, and Kafka
+# containers with the logging configuration of the agent), zookeeper (the
 # ZooKeeper-based lab clusters delta and epsilon) and enterprise (the scenarios of Brokerium
 # Enterprise against alpha, beta, delta and epsilon). Runs on pull requests, nightly and on demand.
 # Pull requests run only the jobs their changes need; the job e2e, a required check, passes when
@@ -29,7 +30,7 @@ env:
   # TestStrimzi runs in e2e-strimzi.yml and TestAgentVMs against the VM lab (deploy/lab/vm).
   API_SCENARIOS: TestMultiClusterOverview|TestDataPlane|TestSecureConnections|TestUsersRolesAudit|TestLicenseCommunity|TestControllersDirect|TestAgentCertificateRenewal|TestNodeDeletion
   PROXY_SCENARIOS: TestInsecureAgentBehindProxy
-  DOCKER_SCENARIOS: TestScaleOutAndBalance|TestNodeLifecycle|TestMigrateStaticQuorum|TestRollingUpgrade|TestCombinedNodes
+  DOCKER_SCENARIOS: TestScaleOutAndBalance|TestNodeLifecycle|TestMigrateStaticQuorum|TestRollingUpgrade|TestCombinedNodes|TestBoundedKafkaLogs
   ZOOKEEPER_SCENARIOS: TestZooKeeperClusters
   OTHER_SCENARIOS: TestStrimzi|TestAgentVMs
   # The scenarios of the Enterprise build (tags e2e,enterprise); the enterprise job fails for one

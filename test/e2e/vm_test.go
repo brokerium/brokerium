@@ -55,10 +55,12 @@ type hostFacts struct {
 type agentNodeStatus struct {
 	Running bool `json:"running"`
 	Paths   *struct {
-		DataDirs    []string `json:"dataDirs"`
-		MetadataDir string   `json:"metadataDir"`
-		LogDir      string   `json:"logDir"`
-		ManagedDir  string   `json:"managedDir"`
+		DataDirs     []string `json:"dataDirs"`
+		MetadataDir  string   `json:"metadataDir"`
+		LogDir       string   `json:"logDir"`
+		KafkaDir     string   `json:"kafkaDir"`
+		ManagedDir   string   `json:"managedDir"`
+		ArtifactsDir string   `json:"artifactsDir"`
 	} `json:"paths"`
 	Directories []struct {
 		Path      string `json:"path"`
@@ -106,11 +108,26 @@ func TestAgentVMs(t *testing.T) {
 	id := created.Cluster.ID
 
 	// Join tokens without a node name: the nodes are named after the host names.
-	current := fmt.Sprintf("curl -fsSL http://%s:8080/api/v1/agent/install.sh | %%s BROKERIUM_AGENT_URL=file:///opt/brokerium-agent sh", vmServer)
+	install := func(variables string) string {
+		return fmt.Sprintf("curl -fsSL http://%s:8080/api/v1/agent/install.sh | %%s %sBROKERIUM_AGENT_URL=file:///opt/brokerium-agent sh",
+			vmServer, variables)
+	}
+	current := install("")
 	previous := os.Getenv("BROKERIUM_E2E_VM_PREVIOUS")
+	// The third host keeps Kafka in directories of its own, two data directories among them,
+	// unless an earlier release installed it.
+	dirs3 := defaultVMDirs
+	if previous == "" {
+		dirs3 = vmDirs{data: []string{"/srv/kafka/d1", "/srv/kafka/d2"}, metadata: "/srv/kafka/metadata", logs: "/var/log/kafka",
+			releases: "/srv/kafka/releases"}
+	}
 	for _, host := range vmHosts {
 		if previous == "" {
-			installAgent(t, c, map[string]any{"clusterId": id}, host, current)
+			command := current
+			if host == "vm-host-3" {
+				command = install(dirs3.variables())
+			}
+			installAgent(t, c, map[string]any{"clusterId": id}, host, command)
 			continue
 		}
 		for _, f := range []string{"install.sh", "brokerium-agent"} {
@@ -194,6 +211,36 @@ func TestAgentVMs(t *testing.T) {
 		waitView(t, c, id, time.Minute, "a healthy cluster after converting the hosts", healthy)
 	}
 
+	// Every host runs the current agent now. Kafka starts with the hosts of the cluster: its unit
+	// is enabled while the node runs, also once the current install script converted a host
+	// of an earlier release, whose agent did not enable it.
+	reported := waitNodes(t, c, vmHosts, "the capabilities and directories of the agents", func(n agentHost) bool {
+		return len(n.Capabilities) > 0 && n.Status.Paths != nil
+	})
+	for _, host := range vmHosts {
+		if n := reported[host]; !slices.Equal(n.Capabilities, []string{"sealed-files", "artifacts", "autostart", "host-facts", "paths", "logging"}) ||
+			n.SealPublicKey == nil {
+			t.Errorf("%s announces the capabilities %v and the seal key %v", host, n.Capabilities, n.SealPublicKey)
+		}
+	}
+	checkDirs(t, reported["vm-host-1"], defaultVMDirs)
+	checkDirs(t, reported["vm-host-3"], dirs3)
+	for _, host := range cluster {
+		waitKafkaUnit(t, host, "active", "enabled")
+	}
+	waitKafkaUnit(t, "vm-host-3", "inactive", "disabled")
+	sudoAllows := func(args string) bool {
+		return exec.Command("docker", "exec", "vm-host-1", "sh", "-c", `sudo -n -l -U brokerium-agent "$(command -v systemctl)" `+args).Run() == nil
+	}
+	for _, args := range []string{"enable brokerium-kafka.service", "disable brokerium-kafka.service"} {
+		if !sudoAllows(args) {
+			t.Errorf("the sudo rule does not let the agent run systemctl %s", args)
+		}
+	}
+	if sudoAllows("enable brokerium-agent.service") {
+		t.Error("the sudo rule lets the agent enable other units")
+	}
+
 	// The third host joins as broker 102 and leaves again: decommissioning stops Kafka on it and
 	// releases the host.
 	c.run(id, name, "add-broker", map[string]any{"nodes": []map[string]any{{"node": third.ID, "rack": "r2"}}}, 15*time.Minute)
@@ -204,6 +251,21 @@ func TestAgentVMs(t *testing.T) {
 	if !slices.Equal(registered.Cluster.BootstrapServers, []string{"vm-host-1:9092", "vm-host-2:9092", "vm-host-3:9092"}) {
 		t.Errorf("bootstrap servers with broker 102: %v", registered.Cluster.BootstrapServers)
 	}
+	// Broker 102 keeps its data, its metadata log and its logs in the directories of its host.
+	props := hostOutput(t, "vm-host-3", "cat", "/var/lib/brokerium-agent/server.properties")
+	if !strings.Contains(props, "\nlog.dirs="+strings.Join(dirs3.data, ",")+"\n") ||
+		strings.Contains(props, "\nmetadata.log.dir="+dirs3.metadata+"\n") != (dirs3.metadata != "") {
+		t.Errorf("server.properties of vm-host-3 with the directories %+v:\n%s", dirs3, props)
+	}
+	for _, dir := range append(slices.Clone(dirs3.data), dirs3.metadata) {
+		if dir != "" && exec.Command("docker", "exec", "vm-host-3", "test", "-s", dir+"/meta.properties").Run() != nil {
+			t.Errorf("%s on vm-host-3 is not formatted", dir)
+		}
+	}
+	if exec.Command("docker", "exec", "vm-host-3", "test", "-s", dirs3.logs+"/server.log").Run() != nil {
+		t.Errorf("Kafka on vm-host-3 does not log to %s", dirs3.logs)
+	}
+	waitKafkaUnit(t, "vm-host-3", "active", "enabled")
 	c.run(id, name, "drain-broker", map[string]any{"brokerId": 102, "decommission": true}, 15*time.Minute)
 	waitView(t, c, id, 3*time.Minute, "a healthy cluster without broker 102", func(v view) bool {
 		return slices.Equal(brokerIDs(v), []int32{1, 101}) && healthy(v)
@@ -217,9 +279,8 @@ func TestAgentVMs(t *testing.T) {
 			t.Errorf("the decommissioned host %+v keeps its role or cluster", n)
 		}
 	}
-	if out := hostOutput(t, "vm-host-3", "systemctl", "is-active", "brokerium-kafka.service"); out == "active" {
-		t.Error("Kafka still runs on the decommissioned host")
-	}
+	// Stopped by Brokerium, Kafka stays stopped after a reboot.
+	waitKafkaUnit(t, "vm-host-3", "inactive", "disabled")
 	c.must(http.StatusOK, "GET", "/api/v1/clusters/"+id, nil, &registered)
 	if !slices.Equal(registered.Cluster.BootstrapServers, []string{"vm-host-1:9092", "vm-host-2:9092"}) {
 		t.Errorf("bootstrap servers after the decommission: %v", registered.Cluster.BootstrapServers)
@@ -251,10 +312,22 @@ func TestAgentVMs(t *testing.T) {
 	}
 	waitView(t, c, id, time.Minute, "a healthy cluster after the agent restart", healthy)
 
-	// A host whose agent lost its identity enrolls again with a join token for its node: it keeps
-	// the node with its name and Kafka role, and Kafka keeps running.
-	pid := hostOutput(t, "vm-host-2", "systemctl", "show", "-p", "MainPID", "--value", "brokerium-kafka.service")
+	// A rebooted host whose agent lost its identity cannot enroll with the used join token of its
+	// environment file. Its agent starts Kafka before it enrolls, even with the Kafka unit not
+	// enabled, as on hosts of earlier install scripts, and enables the unit.
+	factsBefore := waitNodes(t, c, cluster, "host facts", func(n agentHost) bool { return n.HostFacts != nil })["vm-host-2"].HostFacts
+	hostOutput(t, "vm-host-2", "systemctl", "disable", "brokerium-kafka.service")
 	hostOutput(t, "vm-host-2", "rm", "-f", "/var/lib/brokerium-agent/node.json")
+	reboot(t, "vm-host-2")
+	waitKafkaUnit(t, "vm-host-2", "active", "enabled")
+	waitFor(t, time.Minute, "the agent of vm-host-2 to fail to enroll", func() bool {
+		out, _ := exec.Command("docker", "exec", "vm-host-2", "journalctl", "-b", "-u", "brokerium-agent.service", "--no-pager").Output()
+		return strings.Contains(string(out), "join token is invalid, used or expired")
+	})
+
+	// It then enrolls again with a join token for its node: it keeps the node with its name and
+	// Kafka role, and Kafka keeps running.
+	pid := hostOutput(t, "vm-host-2", "systemctl", "show", "-p", "MainPID", "--value", "brokerium-kafka.service")
 	installAgent(t, c, map[string]any{"nodeId": broker.ID}, "vm-host-2", current)
 	again := waitAgents(t, c, id, cluster)
 	if n := again["vm-host-2"]; n.ID != broker.ID || n.Role != "broker" {
@@ -267,6 +340,15 @@ func TestAgentVMs(t *testing.T) {
 		t.Errorf("enrolling again restarted Kafka (pid %s, was %s)", got, pid)
 	}
 	waitView(t, c, id, time.Minute, "a healthy cluster after enrolling a host again", healthy)
+	// The host facts of its hello describe the running Kafka and its unit.
+	facts := waitNodes(t, c, []string{"vm-host-2"}, "new host facts of vm-host-2", func(n agentHost) bool {
+		return n.HostFacts != nil && n.HostFacts.CollectedMs > factsBefore.CollectedMs
+	})["vm-host-2"].HostFacts
+	if !strings.HasPrefix(facts.OS, "Debian") || facts.Kernel == "" || facts.MemoryBytes <= 0 || facts.VMMaxMapCount <= 0 ||
+		facts.KafkaUnitEnabled != "enabled" || facts.KafkaOpenFiles != 1000000 || facts.LogDirFiles == 0 ||
+		!slices.ContainsFunc(facts.KafkaJars, func(jar string) bool { return strings.HasPrefix(jar, "kafka-clients-") }) {
+		t.Errorf("host facts of vm-host-2: %+v", *facts)
+	}
 
 	// The agent restarts Kafka through sudo; Kafka then runs from the static unit of the installer.
 	op = c.run(id, name, "rolling-restart", map[string]any{}, 15*time.Minute)
@@ -286,7 +368,26 @@ func TestAgentVMs(t *testing.T) {
 		if umask := hostOutput(t, host, "sh", "-c", "sed -n 's/^Umask:\\t//p' /proc/"+pid+"/status"); umask != "0007" {
 			t.Errorf("Kafka on %s runs with umask %q, want 0007", host, umask)
 		}
+		// Kafka logs with the bounded logging configuration the agent wrote for the kafka group.
+		const managed = "/var/lib/brokerium-agent/kafka"
+		if got := hostOutput(t, host, "stat", "-c", "%a %U:%G", managed, managed+"/log4j2.yaml"); got != "2750 brokerium-agent:kafka\n640 brokerium-agent:kafka" {
+			t.Errorf("the managed directory and the logging configuration on %s: %q", host, got)
+		}
+		if args := hostOutput(t, host, "sh", "-c", "tr '\\0' ' ' < /proc/"+pid+"/cmdline"); !strings.Contains(args, "-Dlog4j2.configurationFile="+managed+"/log4j2.yaml") {
+			t.Errorf("Kafka on %s runs without the logging configuration of the agent: %s", host, args)
+		}
 	}
+
+	// Kafka starts with its host. The agent stays off during the reboot of the combined node, so
+	// that its unit alone brings Kafka back.
+	hostOutput(t, "vm-host-1", "systemctl", "disable", "brokerium-agent.service")
+	reboot(t, "vm-host-1")
+	waitKafkaUnit(t, "vm-host-1", "active", "enabled")
+	if state := hostOutput(t, "vm-host-1", "systemctl", "is-enabled", "brokerium-agent.service"); state != "disabled" {
+		t.Errorf("brokerium-agent.service on vm-host-1 is %s during the reboot, want disabled", state)
+	}
+	hostOutput(t, "vm-host-1", "systemctl", "enable", "--now", "brokerium-agent.service")
+	waitView(t, c, id, 3*time.Minute, "a healthy cluster after rebooting the combined node", healthy)
 
 	// The decommissioned host leaves Brokerium: deleting its node stops its agent for good, and the
 	// command of the answer removes the agent, Kafka and its data from the host.
@@ -313,12 +414,19 @@ func TestAgentVMs(t *testing.T) {
 		deleted.UninstallCommand+" --stop-kafka --remove-kafka --delete-data").CombinedOutput(); err != nil {
 		t.Fatalf("removing the agent from vm-host-3: %v\n%s", err, out)
 	}
-	for _, path := range []string{"/etc/systemd/system/brokerium-agent.service", "/etc/systemd/system/brokerium-kafka.service",
+	removed := append([]string{"/etc/systemd/system/brokerium-agent.service", "/etc/systemd/system/brokerium-kafka.service",
 		"/usr/local/bin/brokerium-agent", "/etc/sudoers.d/brokerium-agent", "/etc/brokerium-agent.env", "/var/lib/brokerium-agent",
-		"/opt/brokerium/kafka", "/var/lib/kafka/data"} {
+		"/opt/brokerium/artifacts", dirs3.releases}, dirs3.data...)
+	if dirs3.metadata != "" {
+		removed = append(removed, dirs3.metadata)
+	}
+	for _, path := range removed {
 		if exec.Command("docker", "exec", "vm-host-3", "test", "-e", path).Run() == nil {
 			t.Errorf("the uninstall script left %s on vm-host-3", path)
 		}
+	}
+	if previous == "" && exec.Command("docker", "exec", "vm-host-3", "test", "-d", dirs3.logs).Run() != nil {
+		t.Errorf("the uninstall script removed the Kafka logs in %s", dirs3.logs)
 	}
 	if exec.Command("docker", "exec", "vm-host-3", "id", "brokerium-agent").Run() == nil {
 		t.Error("the uninstall script left the account brokerium-agent on vm-host-3")
@@ -375,4 +483,78 @@ func hostOutput(t *testing.T, host string, args ...string) string {
 		t.Logf("%s on %s: %v", strings.Join(args, " "), host, err)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// vmDirs are the Kafka directories of a lab host.
+type vmDirs struct {
+	data                     []string
+	metadata, logs, releases string
+}
+
+// defaultVMDirs are the directories of a host installed without directory variables.
+var defaultVMDirs = vmDirs{data: []string{"/var/lib/kafka/data"}, logs: "/var/lib/brokerium-agent/logs", releases: "/opt/brokerium/kafka"}
+
+// variables are the install script variables for the directories.
+func (d vmDirs) variables() string {
+	return fmt.Sprintf("BROKERIUM_AGENT_KAFKA_DATA_DIRS=%s BROKERIUM_AGENT_KAFKA_METADATA_DIR=%s BROKERIUM_AGENT_KAFKA_LOG_DIR=%s BROKERIUM_AGENT_KAFKA_DIR=%s ",
+		strings.Join(d.data, ","), d.metadata, d.logs, d.releases)
+}
+
+// checkDirs compares the directories the agent of a node reports with those of its host.
+func checkDirs(t *testing.T, n agentHost, d vmDirs) {
+	t.Helper()
+	storage := len(d.data)
+	if d.metadata != "" {
+		storage++
+	}
+	p := n.Status.Paths
+	if p == nil || !slices.Equal(p.DataDirs, d.data) || p.MetadataDir != d.metadata || p.LogDir != d.logs || p.KafkaDir != d.releases ||
+		p.ManagedDir != "/var/lib/brokerium-agent/kafka" || p.ArtifactsDir != "/opt/brokerium/artifacts" || len(n.Status.Directories) != storage {
+		t.Errorf("%s reports the directories %+v and the disk use %+v, want %+v", n.Name, p, n.Status.Directories, d)
+	}
+}
+
+// waitNodes waits until the nodes named after the hosts meet cond and returns them by name.
+func waitNodes(t *testing.T, c *client, hosts []string, what string, cond func(agentHost) bool) map[string]agentHost {
+	t.Helper()
+	var byName map[string]agentHost
+	waitFor(t, 2*time.Minute, what, func() bool {
+		var res struct {
+			Nodes []agentHost `json:"nodes"`
+		}
+		c.must(http.StatusOK, "GET", "/api/v1/nodes", nil, &res)
+		byName = map[string]agentHost{}
+		met := 0
+		for _, n := range res.Nodes {
+			if slices.Contains(hosts, n.Name) {
+				byName[n.Name] = n
+				if cond(n) {
+					met++
+				}
+			}
+		}
+		return met == len(hosts)
+	})
+	return byName
+}
+
+// waitKafkaUnit waits until systemctl reports the Kafka unit of a lab host as active or not and
+// enabled or not.
+func waitKafkaUnit(t *testing.T, host, active, enabled string) {
+	t.Helper()
+	query := func(verb string) string {
+		out, _ := exec.Command("docker", "exec", host, "systemctl", verb, "brokerium-kafka.service").Output()
+		return strings.TrimSpace(string(out))
+	}
+	waitFor(t, 3*time.Minute, fmt.Sprintf("brokerium-kafka.service on %s to be %s and %s", host, active, enabled), func() bool {
+		return query("is-active") == active && query("is-enabled") == enabled
+	})
+}
+
+// reboot restarts a lab host. systemd shuts down cleanly, with a controlled shutdown of Kafka.
+func reboot(t *testing.T, host string) {
+	t.Helper()
+	if out, err := exec.Command("docker", "restart", "--timeout", "180", host).CombinedOutput(); err != nil {
+		t.Fatalf("rebooting %s: %v %s", host, err, out)
+	}
 }
