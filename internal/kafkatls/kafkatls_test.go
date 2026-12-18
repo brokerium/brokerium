@@ -70,7 +70,7 @@ func TestIssueNodeCertificate(t *testing.T) {
 	if want := []string{"kafka-1.example.com", "kafka-1", "10.0.0.7", "2001:db8::7"}; !slices.Equal(Names(leaf), want) {
 		t.Errorf("Names = %v, want %v", Names(leaf), want)
 	}
-	if got := leaf.NotAfter.Sub(time.Now()); got < CertLifetime-time.Minute || got > CertLifetime {
+	if got := time.Until(leaf.NotAfter); got < CertLifetime-time.Minute || got > CertLifetime {
 		t.Errorf("lifetime %v, want %v", got, CertLifetime)
 	}
 	if !issued.NotAfter.Equal(leaf.NotAfter) || pair.Leaf == nil {

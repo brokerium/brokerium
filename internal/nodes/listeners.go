@@ -448,7 +448,7 @@ func validateSecurity(ls Listeners, sec Security, docker bool) error {
 // securityWarnings explain the consequences of the listeners and security of a new cluster.
 func securityWarnings(ls Listeners, sec Security) []string {
 	var out []string
-	if ls.authenticated() && !(ls.interBroker().authenticatesNodes() && ls.Controller.authenticatesNodes()) {
+	if ls.authenticated() && (!ls.interBroker().authenticatesNodes() || !ls.Controller.authenticatesNodes()) {
 		out = append(out, "the nodes connect to each other without authentication on the inter-broker or the controller listener, "+
 			"so User:ANONYMOUS stays a super user: whoever reaches a listener without authentication can do anything there")
 	}

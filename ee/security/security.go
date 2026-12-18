@@ -39,7 +39,7 @@ type Service struct {
 var ErrBadUpload = errors.New("invalid upload")
 
 // ErrNotManaged is returned for clusters whose nodes Brokerium does not run.
-var ErrNotManaged = errors.New("Brokerium does not run the nodes of this cluster")
+var ErrNotManaged = errors.New("the nodes of this cluster are not run by Brokerium")
 
 // User is a SASL user with its password.
 type User struct {

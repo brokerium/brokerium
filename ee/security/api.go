@@ -89,7 +89,7 @@ func (h *handlers) ca(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+c.Name+`-ca.pem"`)
-	_, _ = w.Write([]byte(pem))
+	_, _ = w.Write([]byte(pem)) //nolint:gosec // a PEM attachment, and the server sends nosniff
 }
 
 func (h *handlers) renew(w http.ResponseWriter, r *http.Request) {

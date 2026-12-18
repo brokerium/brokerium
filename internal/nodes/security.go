@@ -487,7 +487,7 @@ func (m *Manager) register(ctx context.Context, c *store.Cluster) error {
 	}
 	reg, ok := ls.registration(canIssue)
 	if !ok {
-		return errors.New("Brokerium cannot authenticate on any client listener")
+		return errors.New("no client listener that Brokerium can authenticate on")
 	}
 	profile := store.Security{Protocol: reg.Protocol}
 	var secrets store.Secrets
