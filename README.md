@@ -19,7 +19,7 @@ spirit of Rancher for Kubernetes. One place to see every cluster, scale brokers 
 KRaft controllers on the fly, drain and replace nodes, rebalance data across brokers,
 upgrade Kafka versions, and manage topics, users, ACLs and messages.
 
-> **Status: alpha (v0.3.2).** Every lab scenario below runs as an automated end-to-end test,
+> **Status: alpha (v0.4.0).** Every lab scenario below runs as an automated end-to-end test,
 > but interfaces and storage formats may still change between releases. Try it on test
 > clusters before production ones.
 
@@ -105,7 +105,7 @@ docker run -d --name brokerium-db --network brokerium -e POSTGRES_USER=brokerium
 docker run -d --name brokerium --network brokerium -p 8080:8080 -p 8443:8443 \
   -v brokerium-data:/var/lib/brokerium -e BROKERIUM_ADMIN_PASSWORD=change-me \
   -e BROKERIUM_DATABASE_URL='postgres://brokerium:brokerium@brokerium-db:5432/brokerium?sslmode=disable' \
-  bvaliev/brokerium-server:0.3.2
+  bvaliev/brokerium-server:0.4.0
 ```
 
 Open http://localhost:8080, sign in as `admin`, then **Add cluster** to connect an existing
@@ -127,9 +127,15 @@ make dev         # Brokerium server on http://localhost:8080
 - [Clusters and providers](docs/guide/clusters.md): existing clusters, agents, Strimzi,
   Amazon MSK, Confluent Cloud, Aiven
 - [Operations](docs/guide/operations.md): what each operation does and how it stays safe
+- [Consumer groups and broker configs](docs/guide/groups-and-configs.md): offset resets, committed
+  offsets, per-broker and cluster-wide configs
+- [Problems](docs/guide/problems.md): risks in the replication, settings and placement of
+  clusters with planned fixes (Enterprise)
 - [Security](docs/guide/security.md): users, roles, sessions, credentials, the agent channel
 - [Editions and license keys](docs/guide/enterprise.md): Community and Enterprise, adding a
   license key
+- [Monitoring](docs/guide/monitoring.md): charts from your Prometheus and a metrics endpoint
+  (Enterprise)
 - [REST API](api/openapi.yaml) (OpenAPI 3.1)
 - [Runbooks](docs/runbooks/) and the lab scenarios they automate
 - [Architecture decisions](docs/adr/) and the [roadmap](docs/ROADMAP.md)

@@ -219,6 +219,22 @@ func ReassignStepsGated(moves []balancer.Move, throttle int64, batch int, gate H
 	return reassignStepsGated(moves, throttle, batch, gate)
 }
 
+// ModelFrom exposes the balancer model of the planned cluster to operation types of other
+// packages; excluded brokers receive no new replicas.
+func ModelFrom(p *Planner, exclude map[int32]bool) balancer.Model {
+	return modelFrom(p, exclude)
+}
+
+// RacksKnown reports whether every broker of the view has a rack.
+func RacksKnown(v *cluster.View) bool {
+	return racksKnown(v)
+}
+
+// HumanBytes renders a byte count with binary units, as plan summaries do.
+func HumanBytes(b int64) string {
+	return humanBytes(b)
+}
+
 // EvacuateSteps plans moving every replica off the given brokers: throttled, batched
 // reassignment steps followed by a check that each broker is empty.
 func EvacuateSteps(p *Planner, brokers []int32) ([]StepSpec, *balancer.Plan, error) {

@@ -18,7 +18,10 @@ confirmed, paused, resumed, cancelled or discarded an operation (`operation.plan
 - A health gate runs before the first step and after every batch or node: no offline
   partitions, nothing under `min.insync.replicas`, no under-replicated partitions except
   those being moved, a quorum leader (the controller broker on ZooKeeper-based clusters), no
-  lagging voters and no fenced or offline broker except the one the operation replaces.
+  lagging voters and no fenced or offline broker except the one the operation replaces. Changing
+  the replication factor of topics does not count the under-replicated and
+  under-`min.insync.replicas` partitions of these topics, which are often the reason for the
+  change.
 - Before a batch of replica moves, no broker that receives replicas in the batch may have a
   volume 90% full or more. Brokers that only give replicas away may be full, so a full broker
   can be drained or rebalanced onto new brokers; restarts, upgrades and quorum changes add no
@@ -40,7 +43,7 @@ confirmed, paused, resumed, cancelled or discarded an operation (`operation.plan
 | --- | --- |
 | Rebalance | Plans moves with the built-in balancer (hard goals: replication factor, racks, capacity, excluded brokers; soft goals: replicas, leaders, data, traffic and per-topic spread), then executes them throttled in batches and elects preferred leaders. Modes: even, replicas only, leaders only. |
 | Move partitions | Your own target replica lists, with the same preview and execution. |
-| Elect preferred leaders | Moves leadership back to the first replica. |
+| Elect preferred leaders | Moves leadership back to the first replica, in every topic or, with Brokerium Enterprise, in one topic from the topic page. |
 | Cordon broker | Excludes a broker from new replicas (KIP-1066, Kafka 4.3+ on every broker). |
 | Drain / decommission broker | Cordons, moves every replica away, then (decommission) stops the node, releases its agent host and unregisters the broker. Kafka 4.3+ on every broker. Refused for [combined nodes](clusters.md#combined-nodes). |
 | Unregister broker | Removes a dead broker's registration. |
@@ -53,10 +56,14 @@ confirmed, paused, resumed, cancelled or discarded an operation (`operation.plan
 | Finalize upgrade | Raises `metadata.version` and other features. Irreversible. |
 | Scale node pool | Strimzi broker pools, see [clusters](clusters.md#strimzi). |
 | Create / delete cluster nodes | Creates the controllers, brokers and combined nodes of a cluster on agent hosts you choose ([agent clusters](clusters.md#agent-clusters)) or in Docker, on Kafka 4.2.0 or later; deletes Docker lab clusters. |
+| Change replication factor (Enterprise) | Raises or lowers the replication factor of topics, internal topics included. New replicas go to the least loaded brokers by replicas and data, on racks the partition uses least; lowering removes replicas from the end of the list, those on stopped brokers and out of sync first, and keeps the leader and the preferred replica. Runs as throttled, batched reassignments and ends with a preferred leader election. Refuses a replication factor above the serving brokers and warns about one below `min.insync.replicas`. |
+| Change topic configs (Enterprise) | Sets or removes configs of topics, such as `min.insync.replicas`. The brokers validate the change when it is planned; the plan shows the old and the new values and warns when producers with `acks=all` would fail. |
+| Align broker configs (Enterprise) | Gives dynamic broker configs one cluster-wide value, the value most brokers have or one you choose, and removes the values of single brokers. Refuses read-only and sensitive configs, those that differ by design (ids, roles, listeners, log and metadata directories, racks, TLS stores) and the cordons and replication throttles of operations. |
 
 Which operations a cluster offers depends on its Kafka mode and the versions of its brokers
 ([Kafka versions and modes](clusters.md#kafka-versions-and-modes)): ZooKeeper-based clusters
-offer rebalancing, partition moves and leader elections.
+offer rebalancing, partition moves and leader elections, and in Enterprise the changes of
+replication factors, topic configs and broker configs.
 
 The runbooks in [docs/runbooks](../runbooks/) show the same procedures with the Kafka CLI, and
 [test/e2e](../../test/e2e) runs every scenario against the lab.

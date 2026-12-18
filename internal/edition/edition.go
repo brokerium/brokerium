@@ -29,15 +29,22 @@ type Feature struct {
 	Description string `json:"description"`
 }
 
-// MessageTools is the id of the message tools feature.
-const MessageTools = "message-tools"
-
-// Configuration is the id of the configuration feature (ADR 0025).
-const Configuration = "configuration"
+// Ids of the Enterprise features. Configuration (ADR 0025) includes the consumer group tools.
+const (
+	MessageTools = "message-tools"
+	Monitoring   = "monitoring"
+	// Problems finds risks in clusters (ADR 0023).
+	Problems      = "problems"
+	Configuration = "configuration"
+)
 
 // Catalog lists the features of Brokerium Enterprise.
 var Catalog = []Feature{
 	{ID: MessageTools, Title: "Message tools", Description: "Delete records and empty topics, search, export and copy messages."},
+	{ID: Monitoring, Title: "Monitoring", Description: "Charts of broker, topic and JVM metrics from your Prometheus " +
+		"on every cluster, and a Prometheus endpoint with the health, lag and traffic of all clusters."},
+	{ID: Problems, Title: "Problems", Description: "Find risky settings, versions and placement in clusters, with " +
+		"explanations and planned fixes such as changing the replication factor."},
 	{ID: Configuration, Title: "Configuration", Description: "Kafka configuration with the defaults of every release, planned changes and consumer group tools."},
 }
 

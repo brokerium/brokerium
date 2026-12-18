@@ -5,8 +5,10 @@
 import type { RouteObject } from 'react-router';
 
 import type {
+  BrokersTabAction,
   ClusterTabExtension,
   DashboardEdition,
+  GroupAction,
   NavExtension,
   OverviewColumn,
   PlanView,
@@ -28,6 +30,10 @@ export const overviewColumns: OverviewColumn[] = [];
 export const topicActions: TopicAction[] = [];
 
 export const topicTabs: TopicTab[] = [];
+
+export const groupActions: GroupAction[] = [];
+
+export const brokersTabActions: BrokersTabAction[] = [];
 
 export const planViews: PlanView[] = [];
 

@@ -17,6 +17,7 @@ import {
   Title,
 } from '@mantine/core';
 import { IconAlertTriangle, IconArrowLeft, IconArrowRight, IconFlask, IconTrash } from '@tabler/icons-react';
+import { groupActions } from '@ee';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -209,16 +210,21 @@ export default function GroupPage() {
             {g.state || 'unknown'}
           </Badge>
         </Group>
-        <GatedButton
-          availability={manage}
-          color="red"
-          variant="light"
-          leftSection={<IconTrash size={16} />}
-          loading={deleteGroup.isPending}
-          onClick={() => void remove()}
-        >
-          Delete group
-        </GatedButton>
+        <Group gap="xs">
+          {groupActions.map(({ label, Component }) => (
+            <Component key={label} clusterId={clusterId} group={g} />
+          ))}
+          <GatedButton
+            availability={manage}
+            color="red"
+            variant="light"
+            leftSection={<IconTrash size={16} />}
+            loading={deleteGroup.isPending}
+            onClick={() => void remove()}
+          >
+            Delete group
+          </GatedButton>
+        </Group>
       </Group>
 
       {g.error && (

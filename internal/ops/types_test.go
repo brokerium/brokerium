@@ -72,7 +72,7 @@ func TestReassignStepsNameReceivers(t *testing.T) {
 		{Topic: "t", Partition: 1, From: []int32{1, 2}, To: []int32{2, 1}, LeaderChange: true},
 		{Topic: "t", Partition: 2, From: []int32{1, 2}, To: []int32{4, 5}, ReplicaMoves: 2},
 	}
-	base := HealthGateArgs{AllowUnderReplicated: true, ExpectFenced: []int32{9}}
+	base := HealthGateArgs{AllowUnderReplicated: true, ExpectFenced: []int32{9}, IgnoreTopics: []string{"t"}}
 	var gates []HealthGateArgs
 	for _, s := range ReassignStepsGated(moves, 0, 2, base) {
 		if s.Kind == KindHealthGate {
@@ -84,7 +84,8 @@ func TestReassignStepsNameReceivers(t *testing.T) {
 		t.Fatalf("%d gates, want %d: %+v", len(gates), len(want), gates)
 	}
 	for i, g := range gates {
-		if !slices.Equal(g.Receivers, want[i]) || !g.AllowUnderReplicated || !slices.Equal(g.ExpectFenced, []int32{9}) {
+		if !slices.Equal(g.Receivers, want[i]) || !g.AllowUnderReplicated || !slices.Equal(g.ExpectFenced, []int32{9}) ||
+			!slices.Equal(g.IgnoreTopics, []string{"t"}) {
 			t.Errorf("gate %d: %+v, want receivers %v with the arguments of the operation", i, g, want[i])
 		}
 	}
@@ -118,6 +119,14 @@ func TestHealthProblems(t *testing.T) {
 			[]string{"2 under-replicated partition(s)"}},
 		{"under-replicated partitions allowed", view(func(v *cluster.View) { v.Health.UnderReplicated = 2 }),
 			HealthGateArgs{AllowUnderReplicated: true}, nil},
+		{"partitions of the topics the operation changes", view(func(v *cluster.View) {
+			v.Health.UnderReplicated, v.Health.UnderMinISR = 2, 2
+			v.Snapshot.Topics = []kafka.Topic{
+				{Name: "orders", MinISR: 2, Partitions: []kafka.Partition{{ID: 0, Leader: 101, Replicas: []int32{101, 102}, ISR: []int32{101}}}},
+				{Name: "audit", MinISR: 2, Partitions: []kafka.Partition{{ID: 0, Leader: 102, Replicas: []int32{102, 103}, ISR: []int32{102}}}},
+			}
+		}), HealthGateArgs{IgnoreTopics: []string{"orders"}},
+			[]string{"1 partition(s) under min.insync.replicas", "1 under-replicated partition(s)"}},
 		{"partitions and the quorum", view(func(v *cluster.View) {
 			v.Health.QuorumLeader, v.Health.OfflinePartitions, v.Health.UnderMinISR, v.Health.VotersLagging = -1, 1, 1, 1
 		}), HealthGateArgs{AllowUnderReplicated: true}, []string{"1 offline partition(s)", "1 partition(s) under min.insync.replicas",
