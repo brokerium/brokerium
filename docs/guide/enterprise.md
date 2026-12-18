@@ -24,7 +24,7 @@ features behave correctly and safely.
 | Message tools | Delete records and empty topics, search, export and copy messages ([Topics and messages](messages.md)). |
 | Monitoring | Charts of broker, topic and JVM metrics from your Prometheus on every cluster, and a Prometheus endpoint with the health, lag and traffic of all clusters. The JMX exporter installed on the nodes Brokerium runs, with a service discovery for Prometheus ([Monitoring](monitoring.md)). |
 | Problems | Rules that find risks in the replication, the placement, the broker settings, versions and listeners of clusters, and in the hosts of agent nodes (kernel settings, Java, Kafka jars, log files, autostart), with explanations and planned fixes such as changing the replication factor ([Problems](problems.md)). |
-| Configuration | The Kafka configuration of a cluster with the defaults and documentation of its release, checked against the catalog of the release and changed through plans: dynamic keys without a restart, static keys and the heap with a rolling restart, and the limits of the Kafka logs; new agent and Docker clusters that start with every setting and a cluster id of your choice; defaults and documentation in the configuration tables of brokers and topics ([Kafka configuration](configuration.md)). Consumer group tools: delete committed offsets, reset several topics at once, also by a shift or a duration; cluster-wide dynamic broker defaults; preferred leader election for one topic ([Consumer groups and broker configs](groups-and-configs.md)). |
+| Configuration | The Kafka configuration of a cluster with the defaults and documentation of its release, checked against the catalog of the release and changed through plans: dynamic keys without a restart, static keys and the heap with a rolling restart, and the limits of the Kafka logs; new agent and Docker clusters that start with every setting and a cluster id of your choice; defaults and documentation in the configuration tables of brokers and topics ([Kafka configuration](configuration.md)). The Kafka directories of a new host in the Add node dialog and moving the replicas of a broker between its log directories ([Kafka directories](install.md#kafka-directories), [log directories](operations.md#log-directories)). Consumer group tools: delete committed offsets, reset several topics at once, also by a shift or a duration; cluster-wide dynamic broker defaults; preferred leader election for one topic ([Consumer groups and broker configs](groups-and-configs.md)). |
 | Security | New agent and Docker clusters with listeners, ports and bind addresses of your choice, TLS with certificates from the Kafka CA of the installation or your own, renewed and loaded without a restart, SASL with SCRAM and PLAIN users, ACLs that apply to authenticated clients, and the connection of Brokerium on the secure listener ([Listeners, TLS and SASL of created clusters](security.md#listeners-tls-and-sasl-of-created-clusters)). |
 
 The **License** page of the dashboard lists these features in both editions and shows which ones
@@ -34,7 +34,7 @@ Planned for the next releases:
 
 | Release | Features |
 | --- | --- |
-| 0.5.0 | Paths, moving running clusters to other listeners, takeover of existing nodes. |
+| 0.5.0 | Moving running clusters to other listeners, takeover of existing nodes. |
 | 0.6.0 | ZooKeeper-based clusters: adoption, upgrades with hints and the migration to KRaft. |
 
 ## Install Brokerium Enterprise

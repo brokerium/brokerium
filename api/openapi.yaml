@@ -3769,6 +3769,27 @@ components:
               type: object
               additionalProperties: { type: string }
               description: The cluster-wide value of keys; by default the value most serving brokers have.
+        move-log-dirs:
+          type: object
+          required: [brokerId]
+          description: >-
+            Brokerium Enterprise, feature `configuration`. Changes the log directories of a broker
+            that Brokerium runs: `addDirs` join `log.dirs`, formatted, with a restart of the broker;
+            the replicas of the broker leave `retireDirs` and `emptyDirs` through throttled
+            AlterReplicaLogDirs; `retireDirs` then leave `log.dirs` with a second restart. Health
+            gates run before and after every phase, and a preferred leader election follows a
+            restart. Directories to add are data directories of the host; for one its agent does
+            not report yet, the plan shows the install command that adds it (`installCommand` in
+            the details) and waits until the agent reports it. Needs KRaft, Kafka 3.8.0 or later on
+            the broker and `metadata.version` 3.7-IV2 or later (JBOD with KRaft, KIP-858). Refuses
+            the metadata directory, the first data directory of a combined node without one, and
+            moves whose data does not fit into the free space of the kept directories.
+          properties:
+            brokerId: { type: integer, format: int32 }
+            addDirs: { type: array, items: { type: string }, examples: [["/var/lib/kafka/data-2"]] }
+            retireDirs: { type: array, items: { type: string }, description: Directories the replicas leave and that then leave `log.dirs`. }
+            emptyDirs: { type: array, items: { type: string }, description: Directories the replicas leave and that stay in `log.dirs`. }
+            throttleBytesPerSec: { type: integer, format: int64, default: 52428800 }
     Step:
       type: object
       properties:
