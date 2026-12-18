@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 ARG TARGETOS TARGETARCH VERSION=dev COMMIT=none DATE=unknown
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -18,6 +18,6 @@ LABEL org.opencontainers.image.title="brokerium-agent" \
       org.opencontainers.image.source="https://github.com/brokerium/brokerium" \
       org.opencontainers.image.licenses="LicenseRef-PolyForm-Shield-1.0.0"
 COPY --from=build /out/brokerium-agent /usr/local/bin/brokerium-agent
-COPY LICENSE NOTICE /licenses/
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES /licenses/
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/brokerium-agent"]

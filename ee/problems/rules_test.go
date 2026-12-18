@@ -51,7 +51,7 @@ func view(bs []kafka.Broker, topics ...kafka.Topic) *cluster.View {
 	s.FillEmpty()
 	c := &store.Cluster{ID: "c1", Name: "lab", Provider: store.ProviderExternal, Flavor: store.FlavorApache}
 	return &cluster.View{Cluster: c, Snapshot: s, Health: cluster.Health{Issues: []cluster.Issue{}},
-		Capabilities: cluster.CapabilitiesFor(c, false), UpdatedAt: testNow}
+		Capabilities: cluster.CapabilitiesFor(c, s), UpdatedAt: testNow}
 }
 
 func findings(v *cluster.View, nodes ...*store.Node) []Finding {
@@ -77,7 +77,7 @@ func fixOps(f Finding) []string {
 func TestTopicReplication(t *testing.T) {
 	t.Parallel()
 	confluent := view(brokers(3), topic("orders", 1, 3, "2"))
-	confluent.Capabilities = cluster.CapabilitiesFor(&store.Cluster{Flavor: store.FlavorConfluentCloud}, false)
+	confluent.Capabilities = cluster.CapabilitiesFor(&store.Cluster{Flavor: store.FlavorConfluentCloud}, confluent.Snapshot)
 	tests := []struct {
 		name     string
 		view     *cluster.View

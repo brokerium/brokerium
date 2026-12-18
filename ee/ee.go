@@ -14,12 +14,15 @@ import (
 
 	"github.com/brokerium/brokerium/ee/licensing"
 	"github.com/brokerium/brokerium/ee/messagetools"
+	"github.com/brokerium/brokerium/ee/monitoring"
 	"github.com/brokerium/brokerium/ee/problems"
 	"github.com/brokerium/brokerium/internal/api"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/config"
 	"github.com/brokerium/brokerium/internal/edition"
+	"github.com/brokerium/brokerium/internal/metrics"
 	"github.com/brokerium/brokerium/internal/ops"
+	"github.com/brokerium/brokerium/internal/secrets"
 	"github.com/brokerium/brokerium/internal/store"
 )
 
@@ -29,6 +32,8 @@ type Deps struct {
 	Store    *store.Store
 	Clusters *cluster.Service
 	Engine   *ops.Engine
+	Box      *secrets.Box
+	Sampler  *metrics.Sampler
 	Log      *slog.Logger
 }
 
@@ -49,12 +54,19 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	edition.SetManager(m)
 	go m.Run(ctx, evaluateEvery)
 	d.Engine.Register(messagetools.OperationTypes(), messagetools.StepKinds())
+	mon, err := monitoring.New(monitoring.Deps{Config: d.Config, Store: d.Store, Box: d.Box, Clusters: d.Clusters,
+		Sampler: d.Sampler, Log: d.Log})
+	if err != nil {
+		return nil, fmt.Errorf("monitoring: %w", err)
+	}
 	findings := problems.New(d.Store, d.Clusters, d.Log)
 	findings.Start(ctx)
 	d.Engine.Register(problems.OperationTypes(), problems.StepKinds())
 	return []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
+		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},
 		featureRoutes{feature: edition.Problems, routes: findings.Routes},
+		mon.MetricsEndpoint(),
 	}, nil
 }
 

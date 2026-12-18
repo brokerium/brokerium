@@ -67,8 +67,7 @@ func testSigningKey(t *testing.T) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed)
 }
 
-// signLicense signs a license key with the key id of the test key that covers the features for
-// a day.
+// signLicense signs a license key with the key id of the test key that covers features for a day.
 func signLicense(t *testing.T, priv ed25519.PrivateKey, features ...string) string {
 	t.Helper()
 	now := time.Now()
