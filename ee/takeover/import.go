@@ -521,12 +521,12 @@ func checkNode(n *store.Node, ins *agentv1.KafkaInspection, props map[string]str
 	role, _ := adoptedRole(props["process.roles"])
 	switch {
 	case ins.GetProcess().GetPid() == 0:
-		return fmt.Errorf("Kafka does not run on %s", n.Name)
+		return fmt.Errorf("no Kafka runs on %s", n.Name)
 	case !ins.GetAgentUnit() && ins.GetTakeoverUnit() == "":
 		return fmt.Errorf("the install script did not let the agent of %s stop the operator's unit: run it again with "+
 			"BROKERIUM_AGENT_TAKEOVER_UNIT set to the unit that runs Kafka, such as kafka.service", n.Name)
 	case !ins.GetAgentUnit() && ins.GetUnit().GetMainPid() == 0:
-		return fmt.Errorf("Kafka of %s does not run under %s", n.Name, ins.GetTakeoverUnit())
+		return fmt.Errorf("the Kafka of %s does not run under %s", n.Name, ins.GetTakeoverUnit())
 	case !versionRe.MatchString(ins.GetKafkaVersion()):
 		return fmt.Errorf("the agent of %s finds no Kafka release in %s", n.Name, cmp.Or(ins.GetKafkaHome(), "the installation of the process"))
 	case ins.GetProcess().GetMixedVersions():
@@ -538,11 +538,11 @@ func checkNode(n *store.Node, ins *agentv1.KafkaInspection, props map[string]str
 	case role != n.Role:
 		return fmt.Errorf("%s runs process.roles=%s, but Brokerium knows it as %s", n.Name, props["process.roles"], n.Role)
 	case !ins.GetAgentUnit() && ins.GetProcess().GetUser() != "" && ins.GetProcess().GetUser() != ins.GetKafkaUser():
-		return fmt.Errorf("Kafka of %s runs as %s, while brokerium-kafka.service runs it as %s: run it as %s first, which must own its data directories",
+		return fmt.Errorf("the Kafka of %s runs as %s, while brokerium-kafka.service runs it as %s: run it as %s first, which must own its data directories",
 			n.Name, ins.GetProcess().GetUser(), ins.GetKafkaUser(), ins.GetKafkaUser())
 	}
 	if want := reportedDirs(n); len(want) > 0 && !slices.Equal(want, ins.GetDataDirs()) {
-		return fmt.Errorf("Kafka of %s runs with %s, whose data directories %s are not those of the configuration the agent adopted (%s): "+
+		return fmt.Errorf("the Kafka of %s runs with %s, whose data directories %s are not those of the configuration the agent adopted (%s): "+
 			"set BROKERIUM_AGENT_KAFKA_CONFIG=%s and run the install script again", n.Name, ins.GetConfigPath(),
 			strings.Join(ins.GetDataDirs(), ","), strings.Join(want, ","), ins.GetConfigPath())
 	}
@@ -638,7 +638,7 @@ func checkVoters(list []*store.Node, q *quorum) error {
 		}
 	}
 	if len(known) != len(q.voters) {
-		return fmt.Errorf("Brokerium knows %d controllers, controller.quorum.voters lists %d", len(known), len(q.voters))
+		return fmt.Errorf("the cluster has %d controllers in Brokerium and controller.quorum.voters lists %d", len(known), len(q.voters))
 	}
 	return nil
 }

@@ -452,8 +452,8 @@ func unescapeProperty(s string) string {
 		case 'f':
 			b.WriteByte('\f')
 		case 'u':
-			if r, err := strconv.ParseUint(s[i+1:min(i+5, len(s))], 16, 32); err == nil && i+5 <= len(s) {
-				b.WriteRune(rune(r))
+			if code, err := hex.DecodeString(s[i+1 : min(i+5, len(s))]); err == nil && len(code) == 2 {
+				b.WriteRune(rune(uint16(code[0])<<8 | uint16(code[1])))
 				i += 4
 			} else {
 				b.WriteByte('u')

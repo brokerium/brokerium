@@ -162,7 +162,7 @@ func TestImportRefuses(t *testing.T) {
 		{"releases", func(in *importInput) { in.taking[2].in.KafkaVersion = "3.9.0" }, "run one release on every node first"},
 		{"no takeover unit", func(in *importInput) { in.taking[1].in.TakeoverUnit = "" }, "BROKERIUM_AGENT_TAKEOVER_UNIT"},
 		{"not under the unit", func(in *importInput) { in.taking[1].in.Unit.MainPid = 0 }, "does not run under kafka.service"},
-		{"not running", func(in *importInput) { in.taking[1].in.Process.Pid = 0 }, "Kafka does not run on kafka-b1"},
+		{"not running", func(in *importInput) { in.taking[1].in.Process.Pid = 0 }, "no Kafka runs on kafka-b1"},
 		{"another account", func(in *importInput) { in.taking[1].in.Process.User = "root" }, "runs as root"},
 		{"unknown voter", func(in *importInput) {
 			for _, c := range in.taking {
