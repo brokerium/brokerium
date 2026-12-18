@@ -130,13 +130,13 @@ func TestLoggingSteps(t *testing.T) {
 		summary  string
 	}{
 		{"every node on Kafka 4", diff{save: true, logging: true, logRestart: []int32{1, 101, 102, 103}},
-			[]string{"Restart ctl-1", "Restart kafka-1", "Restart kafka-2", "Restart kafka-3"}, nil, "1 static change(s) with a rolling restart of 4 node(s)"},
+			[]string{"Restart ctl-1", "Restart kafka-1", "Restart kafka-2", "Restart kafka-3"}, nil, "1 change(s) of the log limits with a rolling restart of 4 node(s)"},
 		{"every node on Kafka 3", diff{save: true, logging: true, logWrite: list}, nil,
 			[]string{"Write the configuration of ctl-1", "Write the configuration of kafka-1", "Write the configuration of kafka-2",
 				"Write the configuration of kafka-3"}, "1 change(s) of the log limits, which the agents apply without a restart"},
 		{"a node on Kafka 4 during an upgrade", diff{save: true, logging: true, logRestart: []int32{101}, logWrite: []*store.Node{list[0], list[2], list[3]}},
 			[]string{"Restart kafka-1"}, []string{"Write the configuration of ctl-1", "Write the configuration of kafka-2", "Write the configuration of kafka-3"},
-			"1 static change(s) with a rolling restart of 1 node(s)"},
+			"1 change(s) of the log limits with a rolling restart of 1 node(s)"},
 		{"the heap of the brokers and the logs of the controller", diff{save: true, logging: true, restartBrokers: true, logRestart: []int32{1}},
 			[]string{"Restart ctl-1", "Restart kafka-1", "Restart kafka-2", "Restart kafka-3"}, nil, ""},
 	}

@@ -650,14 +650,19 @@ func (d diff) summary(restarted []*store.Node) string {
 	if n := counts[KindDynamic]; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d dynamic change(s) without a restart", n))
 	}
-	static := counts[KindStatic] + counts[KindHeap]
-	if len(restarted) > 0 {
-		static += counts[KindLogging]
-	} else if n := counts[KindLogging]; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d change(s) of the log limits, which the agents apply without a restart", n))
-	}
+	static, logs := counts[KindStatic]+counts[KindHeap], counts[KindLogging]
+	var restartFor []string
 	if static > 0 {
-		parts = append(parts, fmt.Sprintf("%d static change(s) with a rolling restart of %d node(s)", static, len(restarted)))
+		restartFor = append(restartFor, fmt.Sprintf("%d static change(s)", static))
+	}
+	if logs > 0 && len(restarted) > 0 {
+		restartFor = append(restartFor, fmt.Sprintf("%d change(s) of the log limits", logs))
+	}
+	if len(restartFor) > 0 {
+		parts = append(parts, fmt.Sprintf("%s with a rolling restart of %d node(s)", strings.Join(restartFor, " and "), len(restarted)))
+	}
+	if logs > 0 && len(restarted) == 0 {
+		parts = append(parts, fmt.Sprintf("%d change(s) of the log limits, which the agents apply without a restart", logs))
 	}
 	switch {
 	case len(parts) > 0:
