@@ -35,6 +35,12 @@ export interface KafkaRelease {
   note?: string;
 }
 
+/** Rolled files of every Kafka log are kept maxAgeDays days, at most maxFiles of each log. */
+export interface LogLimits {
+  maxAgeDays: number;
+  maxFiles: number;
+}
+
 export interface DesiredConfiguration {
   /** Values of broker keys for the whole cluster. */
   cluster: Record<string, string>;
@@ -43,6 +49,8 @@ export interface DesiredConfiguration {
   /** Heap options such as "-Xms1g -Xmx1g"; empty for the default. */
   brokerHeap: string;
   controllerHeap: string;
+  /** Limits of the Kafka application logs; null for the defaults. */
+  logging: LogLimits | null;
 }
 
 /** reliability: values every cluster Brokerium creates keeps; lab: values of Docker clusters. */
@@ -82,6 +90,8 @@ export interface ConfigurationPath {
   dataDir?: string;
   logDirs?: string;
   metadataLogDir?: string;
+  /** The limits of the Kafka logs that the agent applies; absent when Kafka keeps the logging of its release. */
+  logging?: LogLimits;
 }
 
 export interface ConfigurationListeners {
@@ -104,6 +114,7 @@ export interface ConfigurationView {
   updatedBy?: string;
   updatedAt?: string;
   defaultHeaps: { broker: string; controller: string };
+  defaultLogging: LogLimits;
   sections: ConfigurationSection[];
   keys: ConfigurationKey[];
   brokers: { id: number; host: string; alive: boolean }[];

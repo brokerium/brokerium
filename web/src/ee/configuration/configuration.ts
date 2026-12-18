@@ -8,6 +8,7 @@ import type {
   ConfigurationProblem,
   CurrentValue,
   DesiredConfiguration,
+  LogLimits,
   UpdateMode,
 } from '../api/configuration';
 
@@ -17,6 +18,12 @@ export interface HeapForm {
   xmx: string;
 }
 
+/** The limits of the Kafka logs as the form edits them; an empty field stands for its default. */
+export interface LoggingForm {
+  maxAgeDays: string;
+  maxFiles: string;
+}
+
 /** The values of the Configuration tab; an empty value stands for the default. */
 export interface ConfigurationForm {
   cluster: Record<string, string>;
@@ -24,6 +31,49 @@ export interface ConfigurationForm {
   brokers: Record<string, Record<string, string>>;
   brokerHeap: HeapForm;
   controllerHeap: HeapForm;
+  logging: LoggingForm;
+}
+
+/** The limits of the Kafka logs when the configuration sets none. */
+export const DEFAULT_LOG_LIMITS: LogLimits = { maxAgeDays: 7, maxFiles: 100 };
+
+/** Bounds of the limits that the agents accept. */
+export const MAX_LOG_AGE_DAYS = 3650;
+export const MAX_LOG_FILES = 10000;
+
+/** The limits a configuration applies. */
+export function effectiveLogging(logging: LogLimits | null | undefined): LogLimits {
+  return logging ?? DEFAULT_LOG_LIMITS;
+}
+
+function sameLogging(a: LogLimits | null | undefined, b: LogLimits | null | undefined): boolean {
+  const x = effectiveLogging(a);
+  const y = effectiveLogging(b);
+  return x.maxAgeDays === y.maxAgeDays && x.maxFiles === y.maxFiles;
+}
+
+/** Why a limit of the form cannot be used; undefined for an empty field or a whole number in range. */
+function limitError(raw: string, max: number, what: string): string | undefined {
+  const v = raw.trim();
+  if (v === '') return undefined;
+  if (!/^[0-9]+$/.test(v) || Number(v) < 1 || Number(v) > max) return `Keep 1 to ${max} ${what}`;
+  return undefined;
+}
+
+/** Why the limits of the form cannot be used. */
+export function loggingError(form: LoggingForm): string | undefined {
+  return limitError(form.maxAgeDays, MAX_LOG_AGE_DAYS, 'days') ?? limitError(form.maxFiles, MAX_LOG_FILES, 'rolled files of each log');
+}
+
+/** The limits the form stands for: empty fields take their default, and the defaults are null. */
+export function loggingFromForm(form: LoggingForm): LogLimits | null {
+  const days = form.maxAgeDays.trim();
+  const files = form.maxFiles.trim();
+  const out: LogLimits = {
+    maxAgeDays: days === '' ? DEFAULT_LOG_LIMITS.maxAgeDays : Number(days),
+    maxFiles: files === '' ? DEFAULT_LOG_LIMITS.maxFiles : Number(files),
+  };
+  return sameLogging(out, null) ? null : out;
 }
 
 /** Reads heap options such as "-Xms1g -Xmx2g". */
@@ -83,6 +133,9 @@ export function formFromDesired(desired: DesiredConfiguration): ConfigurationFor
     brokers,
     brokerHeap: parseHeap(desired.brokerHeap),
     controllerHeap: parseHeap(desired.controllerHeap),
+    logging: desired.logging
+      ? { maxAgeDays: String(desired.logging.maxAgeDays), maxFiles: String(desired.logging.maxFiles) }
+      : { maxAgeDays: '', maxFiles: '' },
   };
 }
 
@@ -107,6 +160,7 @@ export function desiredFromForm(form: ConfigurationForm): DesiredConfiguration {
     brokers,
     brokerHeap: formatHeap(form.brokerHeap),
     controllerHeap: formatHeap(form.controllerHeap),
+    logging: loggingFromForm(form.logging),
   };
 }
 
@@ -121,7 +175,8 @@ export function sameDesired(a: DesiredConfiguration, b: DesiredConfiguration): b
     sameValues(a.cluster ?? {}, b.cluster ?? {}) &&
     [...ids].every((id) => sameValues(a.brokers?.[id] ?? {}, b.brokers?.[id] ?? {})) &&
     sameHeap(a.brokerHeap, b.brokerHeap) &&
-    sameHeap(a.controllerHeap, b.controllerHeap)
+    sameHeap(a.controllerHeap, b.controllerHeap) &&
+    sameLogging(a.logging, b.logging)
   );
 }
 
@@ -137,6 +192,7 @@ export function changedKeys(a: DesiredConfiguration, b: DesiredConfiguration): s
   }
   if (!sameHeap(a.brokerHeap, b.brokerHeap)) out.add('heap of the brokers');
   if (!sameHeap(a.controllerHeap, b.controllerHeap)) out.add('heap of the controllers');
+  if (!sameLogging(a.logging, b.logging)) out.add('limits of the Kafka logs');
   return [...out].sort();
 }
 
@@ -280,8 +336,11 @@ export function problemsOf(body: unknown): ConfigurationProblem[] {
   );
 }
 
-/** dynamic keys change at runtime, static keys and the heap with a restart of the nodes. */
-export type ChangeKind = 'dynamic' | 'static' | 'heap';
+/**
+ * dynamic keys change at runtime, static keys and the heap with a restart of the nodes; the limits
+ * of the Kafka logs with a restart of the nodes on Kafka 4 only.
+ */
+export type ChangeKind = 'dynamic' | 'static' | 'heap' | 'logging';
 
 /** A change in the plan of apply-configuration. */
 export interface ConfigurationChange {
@@ -294,7 +353,7 @@ export interface ConfigurationChange {
 }
 
 function isChangeKind(v: unknown): v is ChangeKind {
-  return v === 'dynamic' || v === 'static' || v === 'heap';
+  return v === 'dynamic' || v === 'static' || v === 'heap' || v === 'logging';
 }
 
 /** The changes of a plan of apply-configuration, from its details. */
@@ -332,6 +391,8 @@ export function changeKindLabel(kind: ChangeKind): string {
       return 'static, rolling restart';
     case 'heap':
       return 'heap, rolling restart';
+    case 'logging':
+      return 'log limits, restart on Kafka 4';
     default: {
       const exhaustive: never = kind;
       return exhaustive;
@@ -346,6 +407,8 @@ export function changeKindColor(kind: ChangeKind): string {
     case 'static':
     case 'heap':
       return 'grape';
+    case 'logging':
+      return 'teal';
     default: {
       const exhaustive: never = kind;
       return exhaustive;
@@ -360,6 +423,10 @@ export function changeKeyLabel(key: string): string {
       return 'heap of the brokers';
     case 'controllerHeap':
       return 'heap of the controllers';
+    case 'logging.maxAgeDays':
+      return 'days rolled log files are kept';
+    case 'logging.maxFiles':
+      return 'rolled files kept of each log';
     default:
       return key;
   }
