@@ -68,8 +68,28 @@ func TestKafkaConfiguration(t *testing.T) {
 	if err := s.SaveKafkaConfiguration(ctx, second, 1, nil); err != nil || second.Revision != 2 {
 		t.Fatalf("second save: revision %d, %v", second.Revision, err)
 	}
-	if got, err := s.GetKafkaConfiguration(ctx, c.ID); err != nil || len(got.Brokers) != 0 || got.Cluster["num.partitions"] != "1" {
+	if got, err := s.GetKafkaConfiguration(ctx, c.ID); err != nil || len(got.Brokers) != 0 || got.Cluster["num.partitions"] != "1" ||
+		got.Logging != nil {
 		t.Errorf("after the second save: %+v, %v", got, err)
+	}
+	limits := &KafkaConfiguration{ClusterID: c.ID, UpdatedBy: "carol", Cluster: second.Cluster,
+		Logging: &LogLimits{MaxAgeDays: 3, MaxFiles: 24}}
+	if err := s.SaveKafkaConfiguration(ctx, limits, 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetKafkaConfiguration(ctx, c.ID); err != nil || got.Logging == nil || *got.Logging != (LogLimits{MaxAgeDays: 3, MaxFiles: 24}) {
+		t.Errorf("log limits after the third save: %+v, %v", got, err)
+	}
+	limits.Logging = &LogLimits{MaxAgeDays: 0, MaxFiles: 24}
+	if err := s.SaveKafkaConfiguration(ctx, limits, 3, nil); err == nil {
+		t.Error("saving log limits of 0 days was accepted")
+	}
+	limits.Logging = nil
+	if err := s.SaveKafkaConfiguration(ctx, limits, 3, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetKafkaConfiguration(ctx, c.ID); err != nil || got.Logging != nil || got.Revision != 4 {
+		t.Errorf("log limits after resetting them: %+v, %v", got, err)
 	}
 
 	missing := &KafkaConfiguration{ClusterID: NewID()}

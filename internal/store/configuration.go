@@ -22,10 +22,20 @@ type KafkaConfiguration struct {
 	Cluster map[string]string `json:"cluster"`
 	// Brokers holds values of broker keys for single brokers, by node id.
 	Brokers map[int32]map[string]string `json:"brokers"`
+	// Logging limits the rolled files of the Kafka application logs of the nodes; nil keeps the
+	// defaults.
+	Logging *LogLimits `json:"logging,omitempty"`
 	// Revision counts the saved changes; a cluster without a saved configuration has revision 0.
 	Revision  int64     `json:"revision"`
 	UpdatedBy string    `json:"updatedBy"`
 	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+}
+
+// LogLimits bound the rolled files of every Kafka application log: they are kept MaxAgeDays days,
+// and at most MaxFiles of each log.
+type LogLimits struct {
+	MaxAgeDays int32 `json:"maxAgeDays"`
+	MaxFiles   int32 `json:"maxFiles"`
 }
 
 // GetKafkaConfiguration returns the desired configuration of a cluster; a cluster without one has
@@ -33,9 +43,10 @@ type KafkaConfiguration struct {
 func (s *Store) GetKafkaConfiguration(ctx context.Context, clusterID string) (*KafkaConfiguration, error) {
 	cfg := &KafkaConfiguration{ClusterID: clusterID, Cluster: map[string]string{}, Brokers: map[int32]map[string]string{}}
 	var clusterValues, brokerValues []byte
-	err := s.Pool.QueryRow(ctx, `SELECT cluster_values, broker_values, revision, updated_by, updated_at
-		FROM kafka_configurations WHERE cluster_id = $1`, clusterID).
-		Scan(&clusterValues, &brokerValues, &cfg.Revision, &cfg.UpdatedBy, &cfg.UpdatedAt)
+	var maxAgeDays, maxFiles *int32
+	err := s.Pool.QueryRow(ctx, `SELECT cluster_values, broker_values, log_max_age_days, log_max_files, revision, updated_by,
+		updated_at FROM kafka_configurations WHERE cluster_id = $1`, clusterID).
+		Scan(&clusterValues, &brokerValues, &maxAgeDays, &maxFiles, &cfg.Revision, &cfg.UpdatedBy, &cfg.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cfg, nil
 	}
@@ -53,6 +64,9 @@ func (s *Store) GetKafkaConfiguration(ctx context.Context, clusterID string) (*K
 	}
 	if cfg.Brokers == nil {
 		cfg.Brokers = map[int32]map[string]string{}
+	}
+	if maxAgeDays != nil && maxFiles != nil {
+		cfg.Logging = &LogLimits{MaxAgeDays: *maxAgeDays, MaxFiles: *maxFiles}
 	}
 	return cfg, nil
 }
@@ -75,6 +89,10 @@ func (s *Store) SaveKafkaConfiguration(ctx context.Context, cfg *KafkaConfigurat
 	if err != nil {
 		return err
 	}
+	var maxAgeDays, maxFiles *int32
+	if cfg.Logging != nil {
+		maxAgeDays, maxFiles = &cfg.Logging.MaxAgeDays, &cfg.Logging.MaxFiles
+	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -82,12 +100,14 @@ func (s *Store) SaveKafkaConfiguration(ctx context.Context, cfg *KafkaConfigurat
 	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // a no-op after Commit
 	var row pgx.Row
 	if expect == 0 {
-		row = tx.QueryRow(ctx, `INSERT INTO kafka_configurations (cluster_id, cluster_values, broker_values, updated_by)
-			VALUES ($1, $2, $3, $4) RETURNING revision, updated_at`, cfg.ClusterID, clusterValues, brokerValues, cfg.UpdatedBy)
+		row = tx.QueryRow(ctx, `INSERT INTO kafka_configurations (cluster_id, cluster_values, broker_values, log_max_age_days,
+			log_max_files, updated_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING revision, updated_at`,
+			cfg.ClusterID, clusterValues, brokerValues, maxAgeDays, maxFiles, cfg.UpdatedBy)
 	} else {
-		row = tx.QueryRow(ctx, `UPDATE kafka_configurations SET cluster_values = $2, broker_values = $3, updated_by = $4,
-			revision = revision + 1, updated_at = now() WHERE cluster_id = $1 AND revision = $5 RETURNING revision, updated_at`,
-			cfg.ClusterID, clusterValues, brokerValues, cfg.UpdatedBy, expect)
+		row = tx.QueryRow(ctx, `UPDATE kafka_configurations SET cluster_values = $2, broker_values = $3, log_max_age_days = $4,
+			log_max_files = $5, updated_by = $6, revision = revision + 1, updated_at = now()
+			WHERE cluster_id = $1 AND revision = $7 RETURNING revision, updated_at`,
+			cfg.ClusterID, clusterValues, brokerValues, maxAgeDays, maxFiles, cfg.UpdatedBy, expect)
 	}
 	var revision int64
 	var updatedAt time.Time
