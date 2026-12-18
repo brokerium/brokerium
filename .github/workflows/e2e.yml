@@ -213,6 +213,8 @@ jobs:
       # Kafka mirror of this job: the target of TestRollingUpgrade.
       KAFKA_RELEASES: "4.4.0"
       BROKERIUM_E2E_UPGRADE_TO: "4.4.0"
+      # TestRollingUpgrade expects the release list from the listing of the mirror.
+      BROKERIUM_E2E_RELEASE_SOURCE: mirror
       # Docker cluster nodes resolve the mirror on the lab network, programs on the runner through
       # /etc/hosts.
       BROKERIUM_KAFKA_MIRROR: http://kafka-mirror:8090/kafka
@@ -254,13 +256,15 @@ jobs:
         with:
           path: kafka-mirror
           key: kafka-releases-${{ env.KAFKA_RELEASES }}
-      # OpenResty serves the releases in the layout of the Apache mirrors.
+      # OpenResty serves the releases in the layout of the Apache mirrors, with the directory
+      # listing that the server reads the releases from.
       - name: Kafka mirror
         run: |
           cat > kafka-mirror.conf <<'EOF'
           server {
               listen 8090;
               root /srv;
+              autoindex on;
           }
           EOF
           image=openresty/openresty:1.31.1.1-4-alpine

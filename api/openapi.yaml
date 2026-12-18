@@ -49,6 +49,7 @@ tags:
   - name: security
   - name: operations
   - name: problems
+  - name: upgrades
   - name: nodes
   - name: users
   - name: audit
@@ -1353,6 +1354,48 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/OperationResult" }
         "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/kafka-releases:
+    get:
+      tags: [upgrades]
+      summary: Apache Kafka releases
+      description: >-
+        Role: viewer. The releases from the oldest supported line (3.5) on, read from the directory
+        listing of the mirror in `BROKERIUM_KAFKA_MIRROR` when one is set, else or when it fails
+        from https://archive.apache.org/dist/kafka/, and from the list built into the server when
+        neither answers. A fetched list is kept for a day; a failed fetch is tried again after an
+        hour, and a list fetched before stays in use meanwhile.
+      responses:
+        "200":
+          description: The releases.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KafkaReleases" }
+  /api/v1/clusters/{id}/upgrade-targets:
+    parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+    get:
+      tags: [upgrades]
+      summary: Kafka releases a cluster can be upgraded to
+      description: >-
+        Role: viewer. The releases that the nodes of the cluster run, as their agents report them or
+        as the protocol versions of brokers without an agent tell, and every newer release of
+        `GET /api/v1/kafka-releases` with the checks of `rolling-upgrade`: the upgrade path, the
+        Java runtimes that the agents report, `metadata.version` and the known defects. Targets with
+        `allowed` false say in `problems` what is wrong and what to do. Nodes on different releases
+        are offered the newest of them and later ones.
+      parameters:
+        - name: version
+          in: query
+          description: Check only this release `x.y.z`, which need not be in the release list.
+          schema: { type: string, examples: ["4.4.0"] }
+      responses:
+        "200":
+          description: The current releases and the targets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpgradeReport" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /api/v1/nodes:
     get:
@@ -2894,6 +2937,11 @@ components:
         rolling-upgrade:
           type: object
           required: [version]
+          description: >-
+            Agent and Docker clusters upgrade from the releases that the agents report, not from
+            `settings.kafkaVersion`, with the checks of `GET /clusters/{id}/upgrade-targets`. When
+            every node runs `version` already and the settings name another release, the plan only
+            records `version` in the settings.
           properties:
             version: { type: string, examples: ["4.4.0"] }
         change-replication-factor:
@@ -3105,6 +3153,114 @@ components:
             jar; empty when the classpath names neither.
         mixedVersions: { type: boolean, description: The classpath holds jars of several Kafka versions. }
         user: { type: string, description: "Account that runs the process, or its uid." }
+
+    KafkaReleases:
+      type: object
+      required: [versions, source]
+      properties:
+        versions:
+          type: array
+          description: Releases `x.y.z` from 3.5.0 on, oldest first.
+          items: { type: string }
+          examples: [["4.3.2", "4.4.0"]]
+        source: { type: string, enum: [mirror, archive, builtin] }
+        url: { type: string, description: The directory listing the releases come from; absent for the built-in list. }
+        fetchedAt: { type: string, format: date-time }
+        error:
+          type: string
+          description: Why the mirror or the archive did not answer; the list then comes from the next source.
+    KafkaDefect:
+      type: object
+      required: [id, url, summary, versions, fixedIn, targetOnly]
+      properties:
+        id: { type: string, examples: [KAFKA-20979] }
+        url: { type: string, description: The issue in the Apache Kafka issue tracker. }
+        summary: { type: string }
+        versions: { type: array, items: { type: string }, description: The releases of the cluster or the target that have it. }
+        fixedIn: { type: array, items: { type: string }, description: The releases in the release list that fix it. }
+        targetOnly:
+          type: boolean
+          description: >-
+            Only starting on or upgrading to an affected release meets it; the others also occur
+            while affected brokers run and stop.
+        setting:
+          type: string
+          description: >-
+            The broker setting that exposes a cluster, such as
+            `remote.log.storage.system.enable=true`; set when the broker configurations were not read.
+    NodeRelease:
+      type: object
+      required: [name, role, nodeId, version, exact, managed]
+      properties:
+        name: { type: string, description: "The agent node, or `broker <id>` for a broker without an agent." }
+        role: { type: string, enum: [broker, controller, combined] }
+        nodeId: { type: integer }
+        version:
+          type: string
+          description: >-
+            The release that the agent reports, else the estimate from the protocol versions of
+            the broker such as `4.3`; empty when unknown.
+        exact: { type: boolean }
+        managed: { type: boolean, description: An agent of the cluster runs the node; upgrades restart it. }
+        javaVersion: { type: string, description: The Java runtime that the agent reports. }
+    UpgradeTarget:
+      type: object
+      required: [version, latest, allowed, problems, warnings, defects, minJava, java]
+      properties:
+        version: { type: string }
+        latest: { type: boolean, description: The latest release of its line in the release list. }
+        allowed: { type: boolean }
+        problems:
+          type: array
+          items: { type: string }
+          description: Why the cluster cannot be upgraded to the target and what to do first.
+        warnings:
+          type: array
+          items: { type: string }
+          description: >-
+            What to know before: Java runtimes that the documentation of its line does not support,
+            a line that the server does not know yet, a release missing from the release list.
+        defects: { type: array, items: { $ref: "#/components/schemas/KafkaDefect" } }
+        minJava: { type: integer, description: The oldest Java feature release of its brokers and controllers. }
+        java:
+          type: array
+          items: { type: integer }
+          description: The Java feature releases that the documentation of its line supports.
+    UpgradeReport:
+      type: object
+      required: [mode, current, releases, targets]
+      properties:
+        mode: { type: string, enum: ["", kraft, zookeeper, migration] }
+        current:
+          type: object
+          required: [version, versions, nodes, defects, notes]
+          properties:
+            version:
+              type: string
+              description: The release that every node runs; empty when they differ or one is not known exactly.
+            versions: { type: array, items: { type: string }, description: "The releases that the nodes run, oldest first." }
+            nodes: { type: array, items: { $ref: "#/components/schemas/NodeRelease" } }
+            defects:
+              type: array
+              items: { $ref: "#/components/schemas/KafkaDefect" }
+              description: Known defects of these releases that the restarts of an upgrade meet.
+            notes:
+              type: array
+              items: { type: string }
+              description: Nodes that upgrades do not reach or whose release is not known.
+        releases:
+          type: object
+          required: [source]
+          description: Where the release list comes from, as in `GET /api/v1/kafka-releases`.
+          properties:
+            source: { type: string, enum: [mirror, archive, builtin] }
+            url: { type: string }
+            fetchedAt: { type: string, format: date-time }
+            error: { type: string }
+        targets:
+          type: array
+          description: Newer releases of the release list oldest first, or only the one of `version`.
+          items: { $ref: "#/components/schemas/UpgradeTarget" }
     AuditEntry:
       type: object
       properties:

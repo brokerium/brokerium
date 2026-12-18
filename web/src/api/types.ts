@@ -618,6 +618,81 @@ export interface JoinTokenResponse {
   command: string;
 }
 
+// ---------------------------------------------------------------- Kafka releases and upgrades
+
+/** Where the list of Kafka releases comes from: the mirror, the Apache archive or the built-in list. */
+export type ReleaseSourceName = 'mirror' | 'archive' | 'builtin';
+
+/** GET /kafka-releases: releases from the oldest supported line on, oldest first. */
+export interface KafkaReleases {
+  versions: string[];
+  source: ReleaseSourceName;
+  url?: string;
+  fetchedAt?: string;
+  /** Why the mirror or the archive did not answer. */
+  error?: string;
+}
+
+export type ReleaseSource = Omit<KafkaReleases, 'versions'>;
+
+/** A known defect of Kafka releases, with the releases of the cluster or the target that have it. */
+export interface KafkaDefect {
+  id: string;
+  url: string;
+  summary: string;
+  versions: string[];
+  /** Releases in the release list that fix it. */
+  fixedIn: string[];
+  /** Only starting on or upgrading to an affected release meets it. */
+  targetOnly: boolean;
+  /** The broker setting that exposes a cluster, when the broker configurations were not read. */
+  setting?: string;
+}
+
+/** The Kafka release of one node and the Java runtime of its host. */
+export interface NodeRelease {
+  name: string;
+  role: NodeRole;
+  nodeId: number;
+  /** As the agent reports it, else estimated from the protocol versions such as "4.3"; empty when unknown. */
+  version: string;
+  exact: boolean;
+  /** An agent of the cluster runs the node, so upgrades restart it. */
+  managed: boolean;
+  javaVersion?: string;
+}
+
+/** A release the cluster could be upgraded to. */
+export interface UpgradeTarget {
+  version: string;
+  /** The latest release of its line in the release list. */
+  latest: boolean;
+  allowed: boolean;
+  /** Why the cluster cannot be upgraded to it and what to do first. */
+  problems: string[];
+  warnings: string[];
+  defects: KafkaDefect[];
+  minJava: number;
+  /** The Java feature releases the documentation of its line supports. */
+  java: number[];
+}
+
+/** GET /clusters/{id}/upgrade-targets */
+export interface UpgradeReport {
+  mode: KafkaMode;
+  current: {
+    /** The release every node runs; empty when they run different ones or one is not known exactly. */
+    version: string;
+    versions: string[];
+    nodes: NodeRelease[];
+    /** Known defects of these releases that the restarts of an upgrade meet. */
+    defects: KafkaDefect[];
+    notes: string[];
+  };
+  releases: ReleaseSource;
+  targets: UpgradeTarget[];
+}
+
 export interface AuditEntry {
   id: number;
   at: string;

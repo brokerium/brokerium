@@ -4,7 +4,6 @@ package nodes
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -371,36 +370,6 @@ func TestCompareVersions(t *testing.T) {
 		if got := compareVersions(tc.a, tc.b); got != tc.want {
 			t.Errorf("compareVersions(%s, %s) = %d, want %d", tc.a, tc.b, got, tc.want)
 		}
-	}
-}
-
-func TestIssuesOf(t *testing.T) {
-	t.Parallel()
-	for version, affected := range map[string]bool{
-		"4.0.2": false, "4.1.0": true, "4.2.1": true, "4.3.0": true, "4.3.1": true, "4.3.2": false, "4.4.0": false,
-	} {
-		got := issuesOf(version)
-		if (len(got) > 0) != affected {
-			t.Errorf("issuesOf(%s) = %v, want affected=%v", version, got, affected)
-		}
-		for _, g := range got {
-			if !strings.HasPrefix(g, "KAFKA-20979") {
-				t.Errorf("unexpected issue %q", g)
-			}
-		}
-	}
-}
-
-func TestJavaMajor(t *testing.T) {
-	t.Parallel()
-	for version, want := range map[string]int{"21.0.8": 21, "17": 17, "25-ea": 25, "1.8.0_402": 8, "": 0, "garbage": 0} {
-		raw, _ := json.Marshal(map[string]string{"javaVersion": version})
-		if got := javaMajor(&store.Node{Status: raw}); got != want {
-			t.Errorf("javaMajor(%q) = %d, want %d", version, got, want)
-		}
-	}
-	if javaMajor(&store.Node{}) != 0 {
-		t.Error("a node without status must report 0")
 	}
 }
 

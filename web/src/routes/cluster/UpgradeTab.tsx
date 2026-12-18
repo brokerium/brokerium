@@ -1,23 +1,46 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-import { Alert, Badge, Group, SimpleGrid, Stack, Table, Text, TextInput } from '@mantine/core';
-import { IconAlertOctagon, IconAlertTriangle, IconArrowBigUpLines, IconFlagCheck } from '@tabler/icons-react';
+import { Alert, Anchor, Badge, Group, List, Select, SimpleGrid, Stack, Table, Text, Tooltip } from '@mantine/core';
+import { IconAlertOctagon, IconAlertTriangle, IconArrowBigUpLines, IconFlagCheck, IconInfoCircle } from '@tabler/icons-react';
 import { useState } from 'react';
 
 import { useNodes } from '../../api/nodes';
-import { useDefaultKafkaVersion } from '../../api/server';
+import type { KafkaDefect, UpgradeReport } from '../../api/types';
+import { useUpgradeTargets } from '../../api/upgrades';
 import { FeaturesTable } from '../../components/FeaturesTable';
 import { GatedButton } from '../../components/Gated';
 import { usePlanner } from '../../components/operations/plannerContext';
 import { PageLoader, QueryError } from '../../components/QueryState';
 import { RelativeTime } from '../../components/RelativeTime';
 import { StatCard } from '../../components/StatCard';
-import { affectedByKafka20979, KAFKA_20979_WARNING, kafkaVersionError, parseKafkaVersion } from '../../lib/kafkaVersion';
 import { kraftVersionOf, quorumKindLabel } from '../../lib/quorum';
+import {
+  blockedTargets,
+  defectsByVersion,
+  defectText,
+  proposedTarget,
+  releaseSourceText,
+  targetOptions,
+} from '../../lib/upgrades';
 import { useClusterContext } from './clusterContext';
 import { Section, TabNotAvailable } from './common';
 
-function AgentNodes({ clusterId }: { clusterId: string }) {
+function DefectList({ defects }: { defects: KafkaDefect[] }) {
+  return (
+    <List size="sm" spacing={4}>
+      {defects.map((d) => (
+        <List.Item key={d.id}>
+          <Anchor href={d.url} target="_blank" rel="noreferrer" size="sm">
+            {d.id}
+          </Anchor>
+          : {defectText(d)}
+        </List.Item>
+      ))}
+    </List>
+  );
+}
+
+function AgentNodes({ clusterId, report }: { clusterId: string; report: UpgradeReport | undefined }) {
   const nodes = useNodes(clusterId);
   if (nodes.isPending) return <PageLoader />;
   if (nodes.error && !nodes.data) return <QueryError error={nodes.error} onRetry={() => void nodes.refetch()} />;
@@ -29,23 +52,25 @@ function AgentNodes({ clusterId }: { clusterId: string }) {
       </Text>
     );
   }
+  const defects = defectsByVersion(report);
   return (
-    <Table.ScrollContainer minWidth={760}>
+    <Table.ScrollContainer minWidth={820}>
       <Table striped verticalSpacing="xs">
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Node</Table.Th>
             <Table.Th>Role</Table.Th>
             <Table.Th>Kafka node id</Table.Th>
-            <Table.Th>Active version</Table.Th>
+            <Table.Th>Version</Table.Th>
             <Table.Th>Installed versions</Table.Th>
+            <Table.Th>Java</Table.Th>
             <Table.Th>Kafka</Table.Th>
             <Table.Th>Agent</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {list.map((n) => {
-            const version = n.status.activeVersion ?? '';
+            const version = n.status.kafkaProcess?.version || n.status.activeVersion || '';
             return (
               <Table.Tr key={n.id}>
                 <Table.Td>
@@ -63,16 +88,23 @@ function AgentNodes({ clusterId }: { clusterId: string }) {
                     <Text size="sm" ff="monospace">
                       {version || '—'}
                     </Text>
-                    {affectedByKafka20979(version) && (
-                      <Badge size="xs" color="orange" variant="light" title="Affected by KAFKA-20979">
-                        KAFKA-20979
-                      </Badge>
-                    )}
+                    {(defects.get(version) ?? []).map((d) => (
+                      <Tooltip key={d.id} label={defectText(d)} multiline maw={360} withArrow>
+                        <Badge size="xs" color="orange" variant="light">
+                          {d.id}
+                        </Badge>
+                      </Tooltip>
+                    ))}
                   </Group>
                 </Table.Td>
                 <Table.Td>
                   <Text size="sm" ff="monospace">
                     {(n.status.installedVersions ?? []).join(', ') || '—'}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm" ff="monospace">
+                    {n.status.javaVersion || '—'}
                   </Text>
                 </Table.Td>
                 <Table.Td>
@@ -100,19 +132,23 @@ function AgentNodes({ clusterId }: { clusterId: string }) {
 export default function UpgradeTab() {
   const { clusterId, caps, view, snapshot } = useClusterContext();
   const planner = usePlanner();
-  const defaultVersion = useDefaultKafkaVersion();
-  const [editedVersion, setVersion] = useState<string | null>(null);
-  const version = editedVersion ?? defaultVersion ?? '';
+  const targets = useUpgradeTargets(clusterId, caps.upgradeVersion);
+  const [chosen, setChosen] = useState<string | null>(null);
 
   if (!caps.upgradeVersion && !caps.finalizeFeatures) return <TabNotAvailable what="Version management" />;
 
+  const report = targets.data;
+  const options = targetOptions(report);
+  const offered = options.flatMap((g) => g.items.map((i) => i.value));
+  const version = chosen !== null && offered.includes(chosen) ? chosen : proposedTarget(report);
+  const target = report?.targets.find((t) => t.version === version);
+  const blocked = blockedTargets(report);
   const h = view.health;
-  const parsed = parseKafkaVersion(version);
-  const risky = parsed !== null && affectedByKafka20979(version);
   const metadataFeature = snapshot?.features.find((f) => f.name === 'metadata.version');
   const finalizable = (snapshot?.features ?? []).some((f) => f.finalized < f.supportedMax);
   const upgradeAvailability = planner.availability('rolling-upgrade');
   const finalizeAvailability = planner.availability('finalize-upgrade');
+  const cautions = target?.warnings ?? [];
 
   return (
     <Stack gap="md">
@@ -127,43 +163,89 @@ export default function UpgradeTab() {
         <StatCard label="Controllers" value={h.voters || '—'} />
       </SimpleGrid>
 
-      <Alert color="orange" variant="light" icon={<IconAlertTriangle size={18} />} title="Known issue KAFKA-20979">
-        {KAFKA_20979_WARNING}
-      </Alert>
+      {report && report.current.defects.length > 0 && (
+        <Alert color="orange" variant="light" icon={<IconAlertTriangle size={18} />} title="Known defects of the running release">
+          <Text size="sm" mb={6}>
+            The restarts of an upgrade meet them. Upgrade to a release that fixes them.
+          </Text>
+          <DefectList defects={report.current.defects} />
+        </Alert>
+      )}
+      {report && report.current.notes.length > 0 && (
+        <Alert color="gray" variant="light" icon={<IconInfoCircle size={18} />}>
+          <List size="sm" spacing={4}>
+            {report.current.notes.map((note) => (
+              <List.Item key={note}>{note}</List.Item>
+            ))}
+          </List>
+        </Alert>
+      )}
 
-      <Section title="Agent nodes" description="Kafka versions reported by brokerium-agent on the nodes of this cluster">
-        <AgentNodes clusterId={clusterId} />
+      <Section title="Agent nodes" description="Kafka and Java versions reported by brokerium-agent on the nodes of this cluster">
+        <AgentNodes clusterId={clusterId} report={report} />
       </Section>
 
-      <Section
-        title="Rolling upgrade"
-        description="Installs the target version and restarts nodes one at a time behind the health gate. metadata.version stays unchanged until you finalize, so the upgrade can still be rolled back."
-      >
-        <Group align="flex-end" gap="sm">
-          <TextInput
-            label="Target Kafka version"
-            value={version}
-            onChange={(e) => setVersion(e.currentTarget.value)}
-            error={version ? kafkaVersionError(version, defaultVersion) : undefined}
-            w={220}
-            styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
-          />
-          <GatedButton
-            availability={upgradeAvailability}
-            leftSection={<IconArrowBigUpLines size={16} />}
-            disabled={!parsed}
-            loading={planner.pendingKey === 'rolling-upgrade'}
-            onClick={() => void planner.plan('rolling-upgrade', { version: version.trim() })}
-          >
-            Plan rolling upgrade
-          </GatedButton>
-        </Group>
-        {risky && (
-          <Alert color="red" icon={<IconAlertTriangle size={18} />} mt="sm">
-            {version} is affected by KAFKA-20979. Choose 4.3.2 or later, or 4.4.0.
-          </Alert>
-        )}
-      </Section>
+      {caps.upgradeVersion && (
+        <Section
+          title="Rolling upgrade"
+          description="Installs the target release and restarts nodes one at a time behind the health gate. metadata.version stays unchanged until you finalize, so the upgrade can still be rolled back."
+        >
+          {targets.error && !report ? (
+            <QueryError error={targets.error} title="Could not load the upgrade targets" onRetry={() => void targets.refetch()} />
+          ) : (
+            <Stack gap="sm">
+              <Group align="flex-end" gap="sm">
+                <Select
+                  label="Target Kafka release"
+                  placeholder={targets.isPending ? 'Loading releases' : 'No release to offer'}
+                  data={options}
+                  value={version || null}
+                  onChange={setChosen}
+                  disabled={offered.length === 0}
+                  allowDeselect={false}
+                  w={260}
+                  styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
+                />
+                <GatedButton
+                  availability={upgradeAvailability}
+                  leftSection={<IconArrowBigUpLines size={16} />}
+                  disabled={!version}
+                  loading={planner.pendingKey === 'rolling-upgrade'}
+                  onClick={() => void planner.plan('rolling-upgrade', { version })}
+                >
+                  Plan rolling upgrade
+                </GatedButton>
+              </Group>
+              {target && (target.defects.length > 0 || cautions.length > 0) && (
+                <Alert color="orange" variant="light" icon={<IconAlertTriangle size={18} />} title={`Before upgrading to ${target.version}`}>
+                  {cautions.length > 0 && (
+                    <List size="sm" spacing={4} mb={target.defects.length > 0 ? 6 : 0}>
+                      {cautions.map((w) => (
+                        <List.Item key={w}>{w}</List.Item>
+                      ))}
+                    </List>
+                  )}
+                  {target.defects.length > 0 && <DefectList defects={target.defects} />}
+                </Alert>
+              )}
+              {blocked && (
+                <Alert color="gray" variant="light" icon={<IconInfoCircle size={18} />} title={`Not offered: ${blocked.range}`}>
+                  <List size="sm" spacing={4}>
+                    {blocked.newest.problems.map((p) => (
+                      <List.Item key={p}>{p}</List.Item>
+                    ))}
+                  </List>
+                </Alert>
+              )}
+              {report && (
+                <Text size="xs" c="dimmed">
+                  {releaseSourceText(report.releases)}
+                </Text>
+              )}
+            </Stack>
+          )}
+        </Section>
+      )}
 
       <Section
         title="Finalize upgrade"
