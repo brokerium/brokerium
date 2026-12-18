@@ -160,6 +160,8 @@ export default function TopicPage() {
         </Tabs.Panel>
         <Tabs.Panel value="configs" pt="md">
           <ConfigTable
+            clusterId={clusterId}
+            scope="topic"
             configs={configs}
             overrideSource="DYNAMIC_TOPIC_CONFIG"
             editable={manageConfigs}

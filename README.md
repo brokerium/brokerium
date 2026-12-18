@@ -129,6 +129,8 @@ make dev         # Brokerium server on http://localhost:8080
 - [Operations](docs/guide/operations.md): what each operation does and how it stays safe
 - [Consumer groups and broker configs](docs/guide/groups-and-configs.md): offset resets, committed
   offsets, per-broker and cluster-wide configs
+- [Kafka configuration](docs/guide/configuration.md): the configuration of a cluster with the
+  defaults of its Kafka release and planned changes (Enterprise)
 - [Problems](docs/guide/problems.md): risks in the replication, settings and placement of
   clusters with planned fixes (Enterprise)
 - [Security](docs/guide/security.md): users, roles, sessions, credentials, the agent channel

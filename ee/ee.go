@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/brokerium/brokerium/ee/brokerdefaults"
+	"github.com/brokerium/brokerium/ee/configuration"
 	"github.com/brokerium/brokerium/ee/grouptools"
 	"github.com/brokerium/brokerium/ee/licensing"
 	"github.com/brokerium/brokerium/ee/messagetools"
@@ -64,6 +65,8 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	findings := problems.New(d.Store, d.Clusters, d.Log)
 	findings.Start(ctx)
 	d.Engine.Register(problems.OperationTypes(), problems.StepKinds())
+	settings := &configuration.Service{Store: d.Store, Clusters: d.Clusters, Engine: d.Engine}
+	d.Engine.Register(settings.OperationTypes(), settings.StepKinds())
 	return []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},
@@ -71,6 +74,7 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 		mon.MetricsEndpoint(),
 		featureRoutes{feature: edition.Configuration, routes: grouptools.Routes},
 		featureRoutes{feature: edition.Configuration, routes: brokerdefaults.Routes},
+		featureRoutes{feature: edition.Configuration, routes: settings.Routes},
 	}, nil
 }
 

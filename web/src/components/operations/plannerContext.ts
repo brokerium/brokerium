@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from 'react';
 
-import type { OperationParams } from '../../api/types';
+import type { Operation, OperationParams } from '../../api/types';
 import type { Availability, OperationTypeName } from '../../lib/capabilities';
 
 export interface PlanOptions {
@@ -18,6 +18,8 @@ export interface Planner {
    * an Enterprise operation or a fix that the server suggests.
    */
   planNamed: (type: string, params: object, options?: PlanOptions) => Promise<boolean>;
+  /** Opens the preview of an operation that another request planned, such as saving the configuration of a cluster. */
+  review: (operation: Operation) => void;
   /** Key of the plan request in flight, if any. */
   pendingKey: string | null;
   /** Combines cluster capabilities, server support and the user's role. */

@@ -432,7 +432,12 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := m.Store.GetKafkaConfiguration(ctx, x.Cluster.ID)
+	if err != nil {
+		return nil, err
+	}
 	props := renderProperties(s, docker, a.Role, host, dataDir, a.NodeID, a.Rack, kind, quorum)
+	configure(props, valuesFor(cfg, a.Role, a.NodeID))
 	heap := s.BrokerHeap
 	if a.Role == RoleController {
 		heap = s.ControllerHeap
@@ -444,7 +449,8 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 		Properties: props, HeapOpts: heap}}}, time.Minute); err != nil {
 		return nil, err
 	}
-	return map[string]any{"quorumKind": kind, "quorum": quorum, "advertisedHost": host, "dataDir": dataDir}, nil
+	return map[string]any{"quorumKind": kind, "quorum": quorum, "advertisedHost": host, "dataDir": dataDir,
+		"configurationRevision": cfg.Revision}, nil
 }
 
 func (m *Manager) stepFormat(ctx context.Context, x *ops.Exec, raw json.RawMessage) (any, error) {

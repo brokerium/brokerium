@@ -14,16 +14,21 @@ import {
   TextInput,
   Tooltip,
 } from '@mantine/core';
-import { IconArrowBackUp, IconPencil, IconPlus, IconSearch } from '@tabler/icons-react';
+import { IconArrowBackUp, IconInfoCircle, IconPencil, IconPlus, IconSearch } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
 
+import { useConfigCatalog } from '@ee';
 import type { ConfigPatch } from '../api/clusters';
 import type { ConfigEntry } from '../api/types';
 import type { Availability } from '../lib/capabilities';
+import type { ConfigScope } from '../lib/edition';
 import { confirmAction } from './confirm';
 import { GatedButton } from './Gated';
 
 interface ConfigTableProps {
+  clusterId: string;
+  /** Whether the configs belong to a broker or a topic. */
+  scope: ConfigScope;
   configs: ConfigEntry[];
   /** Config source that marks a per-resource override, e.g. DYNAMIC_TOPIC_CONFIG. */
   overrideSource: string;
@@ -33,6 +38,9 @@ interface ConfigTableProps {
   /** What the configs belong to, for dialog texts: "topic orders", "broker 101". */
   subject: string;
 }
+
+const READ_ONLY_REASON =
+  'Read-only: Kafka reads it from server.properties when the broker starts; change it in the Configuration tab';
 
 function sourceColor(source: string, overrideSource: string): string {
   if (source === overrideSource) return 'indigo';
@@ -51,7 +59,8 @@ interface EditState {
   isNew: boolean;
 }
 
-export function ConfigTable({ configs, overrideSource, editable, saving, onPatch, subject }: ConfigTableProps) {
+export function ConfigTable({ clusterId, scope, configs, overrideSource, editable, saving, onPatch, subject }: ConfigTableProps) {
+  const catalog = useConfigCatalog(clusterId, scope);
   const [search, setSearch] = useState('');
   const [onlyOverrides, setOnlyOverrides] = useState(false);
   const [edit, setEdit] = useState<EditState | null>(null);
@@ -114,68 +123,93 @@ export function ConfigTable({ configs, overrideSource, editable, saving, onPatch
             <Table.Tr>
               <Table.Th>Name</Table.Th>
               <Table.Th>Value</Table.Th>
+              {catalog && <Table.Th>Default</Table.Th>}
               <Table.Th>Source</Table.Th>
               <Table.Th w={80} />
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {rows.map((c) => (
-              <Table.Tr key={c.name}>
-                <Table.Td>
-                  <Text size="sm" ff="monospace">
-                    {c.name}
-                  </Text>
-                </Table.Td>
-                <Table.Td maw={380}>
-                  {c.sensitive ? (
-                    <Badge size="xs" color="gray" variant="outline">
-                      sensitive
-                    </Badge>
-                  ) : (
-                    <Text size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>
-                      {c.value === '' ? <Text span c="dimmed">(empty)</Text> : c.value}
-                    </Text>
+            {rows.map((c) => {
+              const info = catalog?.get(c.name);
+              const readOnly = info?.readOnly ?? false;
+              const editability: Availability = readOnly ? { allowed: false, reason: READ_ONLY_REASON } : editable;
+              return (
+                <Table.Tr key={c.name}>
+                  <Table.Td>
+                    <Group gap={4} wrap="nowrap">
+                      <Text size="sm" ff="monospace">
+                        {c.name}
+                      </Text>
+                      {info?.documentation && (
+                        <Tooltip label={info.documentation} multiline maw={420} withArrow>
+                          <IconInfoCircle size={14} color="var(--mantine-color-dimmed)" aria-label={`About ${c.name}`} />
+                        </Tooltip>
+                      )}
+                      {readOnly && (
+                        <Badge size="xs" color="gray" variant="outline">
+                          read-only
+                        </Badge>
+                      )}
+                    </Group>
+                  </Table.Td>
+                  <Table.Td maw={380}>
+                    {c.sensitive ? (
+                      <Badge size="xs" color="gray" variant="outline">
+                        sensitive
+                      </Badge>
+                    ) : (
+                      <Text size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>
+                        {c.value === '' ? <Text span c="dimmed">(empty)</Text> : c.value}
+                      </Text>
+                    )}
+                  </Table.Td>
+                  {catalog && (
+                    <Table.Td maw={240}>
+                      <Text size="sm" ff="monospace" c="dimmed" style={{ wordBreak: 'break-all' }}>
+                        {info?.default ?? '—'}
+                      </Text>
+                    </Table.Td>
                   )}
-                </Table.Td>
-                <Table.Td>
-                  <Badge size="xs" variant="light" color={sourceColor(c.source, overrideSource)}>
-                    {sourceLabel(c.source)}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  <Group gap={2} justify="flex-end" wrap="nowrap">
-                    <Tooltip label={editable.allowed ? 'Edit' : editable.reason} withArrow>
-                      <ActionIcon
-                        variant="subtle"
-                        size="sm"
-                        disabled={!editable.allowed}
-                        onClick={() => setEdit({ name: c.name, value: c.sensitive ? '' : c.value, isNew: false })}
-                        aria-label={`Edit ${c.name}`}
-                      >
-                        <IconPencil size={14} />
-                      </ActionIcon>
-                    </Tooltip>
-                    {c.source === overrideSource && (
-                      <Tooltip label="Remove override" withArrow>
+                  <Table.Td>
+                    <Badge size="xs" variant="light" color={sourceColor(c.source, overrideSource)}>
+                      {sourceLabel(c.source)}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap={2} justify="flex-end" wrap="nowrap">
+                      <Tooltip label={editability.allowed ? 'Edit' : editability.reason} multiline maw={320} withArrow>
                         <ActionIcon
                           variant="subtle"
-                          color="red"
                           size="sm"
-                          disabled={!editable.allowed}
-                          onClick={() => void reset(c.name)}
-                          aria-label={`Remove override ${c.name}`}
+                          disabled={!editability.allowed}
+                          onClick={() => setEdit({ name: c.name, value: c.sensitive ? '' : c.value, isNew: false })}
+                          aria-label={`Edit ${c.name}`}
                         >
-                          <IconArrowBackUp size={14} />
+                          <IconPencil size={14} />
                         </ActionIcon>
                       </Tooltip>
-                    )}
-                  </Group>
-                </Table.Td>
-              </Table.Tr>
-            ))}
+                      {c.source === overrideSource && (
+                        <Tooltip label="Remove override" withArrow>
+                          <ActionIcon
+                            variant="subtle"
+                            color="red"
+                            size="sm"
+                            disabled={!editable.allowed}
+                            onClick={() => void reset(c.name)}
+                            aria-label={`Remove override ${c.name}`}
+                          >
+                            <IconArrowBackUp size={14} />
+                          </ActionIcon>
+                        </Tooltip>
+                      )}
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              );
+            })}
             {rows.length === 0 && (
               <Table.Tr>
-                <Table.Td colSpan={4}>
+                <Table.Td colSpan={catalog ? 5 : 4}>
                   <Text size="sm" c="dimmed" ta="center" py="sm">
                     No configs match the filter.
                   </Text>

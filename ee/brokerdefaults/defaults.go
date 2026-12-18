@@ -266,28 +266,30 @@ func Apply(ctx context.Context, cl *kafka.Client, broker int32, ch Change) (*Cha
 		alters = append(alters, kadm.AlterConfig{Op: kadm.DeleteConfig, Name: name})
 		change(name, nil)
 	}
-	if err := alter(ctx, cl.Adm, alters, true); err != nil {
+	if err := Alter(ctx, cl.Adm, alters, true); err != nil {
 		return nil, err
 	}
 	if ch.DryRun {
 		return res, nil
 	}
-	if err := alter(ctx, cl.Adm, alters, false); err != nil {
+	if err := Alter(ctx, cl.Adm, alters, false); err != nil {
 		return nil, err
 	}
 	return res, nil
 }
 
-// alter sends IncrementalAlterConfigs for the default broker resource.
-func alter(ctx context.Context, adm *kadm.Client, alters []kadm.AlterConfig, validateOnly bool) error {
+// Alter sends IncrementalAlterConfigs for the default broker resource or, given brokers, for each
+// of them; validateOnly lets Kafka check the change without making it. A refusal carries the
+// message of Kafka.
+func Alter(ctx context.Context, adm *kadm.Client, alters []kadm.AlterConfig, validateOnly bool, brokers ...int32) error {
 	var (
 		resps kadm.AlterConfigsResponses
 		err   error
 	)
 	if validateOnly {
-		resps, err = adm.ValidateAlterBrokerConfigs(ctx, alters)
+		resps, err = adm.ValidateAlterBrokerConfigs(ctx, alters, brokers...)
 	} else {
-		resps, err = adm.AlterBrokerConfigs(ctx, alters)
+		resps, err = adm.AlterBrokerConfigs(ctx, alters, brokers...)
 	}
 	if err != nil {
 		return err
