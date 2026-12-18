@@ -2,14 +2,19 @@
 
 // Package agentcfg holds the rules for the configuration the server sends to agents. Agents
 // write it to server.properties and into the environment of the Kafka service, so the server
-// checks it before sending and the agent again before writing.
+// checks it before sending and the agent again before writing. The directories of a host follow
+// the rules of the install script, which the agent checks at start and the server before it
+// renders them.
 package agentcfg
 
 import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -69,13 +74,194 @@ func ValidateRack(rack string) error {
 	return nil
 }
 
-// ValidateDataDir allows the Kafka data directories the install script accepts: absolute paths
-// of letters, digits and "._/@:+-". log.dirs separates directories with commas.
+// ValidateDataDir allows the Kafka data directories that agents report: absolute paths of
+// letters, digits and "._/@:+-". log.dirs separates directories with commas.
 func ValidateDataDir(dir string) error {
 	if !dataDirRe.MatchString(dir) {
 		return fmt.Errorf("data directory %q: use an absolute path of letters, digits and ._/@:+-", dir)
 	}
 	return nil
+}
+
+// maxPath is the longest directory the agent and the install script accept.
+const maxPath = 1024
+
+// ValidateDir allows the directories that the install script accepts: absolute paths of letters,
+// digits and "._/@:+-" without "." or ".." parts, empty parts or a trailing slash, other than "/".
+func ValidateDir(dir string) error {
+	if !dataDirRe.MatchString(dir) || len(dir) > maxPath || dir == "/" || filepath.Clean(dir) != dir {
+		return fmt.Errorf("directory %q: use an absolute path of letters, digits and ._/@:+- without . or .. parts", dir)
+	}
+	return nil
+}
+
+// ParseDirs splits a comma-separated list of directories, as in BROKERIUM_AGENT_KAFKA_DATA_DIRS
+// and log.dirs.
+func ParseDirs(list string) []string {
+	var dirs []string
+	for _, d := range strings.Split(list, ",") {
+		if d = strings.TrimSpace(d); d != "" {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+// inside reports whether dir is base or lies below it.
+func inside(dir, base string) bool {
+	return dir == base || strings.HasPrefix(dir, base+"/")
+}
+
+// ValidateLayout checks the Kafka directories of a host together, as the install script does: at
+// least one data directory, each valid, no two of them the same or one inside another; a metadata
+// directory, when set, that is one of the data directories or apart from all of them; and a log
+// directory apart from both.
+func ValidateLayout(dataDirs []string, metadataDir, logDir string) error {
+	if len(dataDirs) == 0 {
+		return errors.New("no Kafka data directory")
+	}
+	for i, d := range dataDirs {
+		if err := ValidateDir(d); err != nil {
+			return fmt.Errorf("data %w", err)
+		}
+		for _, other := range dataDirs[:i] {
+			if inside(d, other) || inside(other, d) {
+				return fmt.Errorf("data directories %s and %s overlap", other, d)
+			}
+		}
+	}
+	storage := dataDirs
+	if metadataDir != "" {
+		if err := ValidateDir(metadataDir); err != nil {
+			return fmt.Errorf("metadata %w", err)
+		}
+		if !slices.Contains(dataDirs, metadataDir) {
+			for _, d := range dataDirs {
+				if inside(metadataDir, d) || inside(d, metadataDir) {
+					return fmt.Errorf("the metadata directory %s overlaps the data directory %s", metadataDir, d)
+				}
+			}
+			storage = append(slices.Clone(dataDirs), metadataDir)
+		}
+	}
+	if logDir == "" {
+		return nil
+	}
+	if err := ValidateDir(logDir); err != nil {
+		return fmt.Errorf("log %w", err)
+	}
+	for _, d := range storage {
+		if inside(logDir, d) || inside(d, logDir) {
+			return fmt.Errorf("the log directory %s overlaps the Kafka data in %s", logDir, d)
+		}
+	}
+	return nil
+}
+
+var managedPartRe = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
+
+// ValidateManagedName allows the names of files below the managed directory of an agent: parts of
+// letters, digits, '.', '_' and '-' separated by '/', none of them starting with '.', at most 255
+// characters.
+func ValidateManagedName(name string) error {
+	if name == "" || len(name) > 255 {
+		return fmt.Errorf("file name %q: use 1 to 255 characters", name)
+	}
+	for _, part := range strings.Split(name, "/") {
+		if !managedPartRe.MatchString(part) {
+			return fmt.Errorf("file name %q: use parts of letters, digits, '.', '_' and '-' separated by '/', none starting with '.'", name)
+		}
+	}
+	return nil
+}
+
+// managedFile checks that path names a file below the managed directory.
+func managedFile(path, managedDir string) error {
+	name, ok := strings.CutPrefix(path, managedDir+"/")
+	if !ok || managedDir == "" {
+		return fmt.Errorf("%s is not a file in the managed directory %s", path, managedDir)
+	}
+	return ValidateManagedName(name)
+}
+
+// Limits of the bounded Kafka log files.
+const (
+	MaxLogAgeDays = 3650
+	MaxLogFiles   = 10000
+)
+
+// ValidateLogging checks the limits of the bounded Kafka log files.
+func ValidateLogging(maxAgeDays, maxFiles int32) error {
+	switch {
+	case maxAgeDays < 1 || maxAgeDays > MaxLogAgeDays:
+		return fmt.Errorf("logging: keep rolled files 1 to %d days, not %d", MaxLogAgeDays, maxAgeDays)
+	case maxFiles < 1 || maxFiles > MaxLogFiles:
+		return fmt.Errorf("logging: keep 1 to %d rolled files of each log, not %d", MaxLogFiles, maxFiles)
+	}
+	return nil
+}
+
+var javaAgentRe = regexp.MustCompile(`^-javaagent:(/[A-Za-z0-9._/@+-]+\.jar)=([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):([0-9]{1,5}):(/[A-Za-z0-9._/@+-]+)$`)
+
+// JavaAgent is the KAFKA_OPTS that loads the javaagent jar, listening on host and port with the
+// configuration file config. Hosts that are IPv6 addresses are written in brackets.
+func JavaAgent(jar, host string, port int, config string) string {
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return fmt.Sprintf("-javaagent:%s=%s:%d:%s", jar, host, port, config)
+}
+
+// ValidateKafkaOpts allows KAFKA_OPTS that are empty or load one javaagent: a jar below the
+// artifacts directory, listening on a host and a port, with a file of the managed directory as
+// its configuration.
+func ValidateKafkaOpts(opts, artifactsDir, managedDir string) error {
+	if opts == "" {
+		return nil
+	}
+	m := javaAgentRe.FindStringSubmatch(opts)
+	if m == nil {
+		return fmt.Errorf("KAFKA_OPTS %q: only -javaagent:<jar>=<host>:<port>:<configuration file> is allowed", opts)
+	}
+	jar, host, port, config := m[1], m[2], m[3], m[4]
+	if filepath.Clean(jar) != jar || artifactsDir == "" || !strings.HasPrefix(jar, artifactsDir+"/") {
+		return fmt.Errorf("KAFKA_OPTS: the javaagent %s is not an artifact in %s", jar, artifactsDir)
+	}
+	if ip, ok := strings.CutPrefix(host, "["); ok {
+		if net.ParseIP(strings.TrimSuffix(ip, "]")) == nil {
+			return fmt.Errorf("KAFKA_OPTS: %s is not an IPv6 address", host)
+		}
+	} else if err := ValidateHost(host); err != nil {
+		return fmt.Errorf("KAFKA_OPTS: %w", err)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("KAFKA_OPTS: port %s is not 1 to 65535", port)
+	}
+	if err := managedFile(config, managedDir); err != nil {
+		return fmt.Errorf("KAFKA_OPTS: the javaagent configuration %w", err)
+	}
+	return nil
+}
+
+// Log4jOptions are the KAFKA_LOG4J_OPTS prefixes of a configuration file: log4j2 for Kafka 4,
+// log4j 1 for Kafka 3.
+var Log4jOptions = []string{"-Dlog4j2.configurationFile=", "-Dlog4j.configuration=file:"}
+
+// ValidateLog4jOpts allows KAFKA_LOG4J_OPTS that are empty or point Kafka at a logging
+// configuration in the managed directory.
+func ValidateLog4jOpts(opts, managedDir string) error {
+	if opts == "" {
+		return nil
+	}
+	for _, prefix := range Log4jOptions {
+		if path, ok := strings.CutPrefix(opts, prefix); ok {
+			if err := managedFile(path, managedDir); err != nil {
+				return fmt.Errorf("KAFKA_LOG4J_OPTS: %w", err)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("KAFKA_LOG4J_OPTS %q: only a logging configuration in the managed directory is allowed", opts)
 }
 
 // ValidateHeap allows only -Xms and -Xmx options separated by single spaces, for example

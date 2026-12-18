@@ -20,8 +20,15 @@ const (
 
 	// StateDir holds the identity of the agent, the configuration of Kafka and its logs.
 	StateDir = "/var/lib/brokerium-agent"
-	// KafkaDir holds the Kafka releases the agent installs.
+	// ManagedDir, below the state directory, holds the files the agent writes for Kafka: its
+	// logging configuration and the files of WriteFiles, readable for the kafka group.
+	ManagedDir = "kafka"
+	// LogDir, below the state directory, is the default Kafka log directory (LOG_DIR).
+	LogDir = "logs"
+	// KafkaDir is the default directory of the Kafka releases the agent installs.
 	KafkaDir = "/opt/brokerium/kafka"
+	// ArtifactsDir holds the artifacts the agent installs, such as the JMX exporter javaagent.
+	ArtifactsDir = "/opt/brokerium/artifacts"
 	// DataDir is the default Kafka data directory (log.dirs).
 	DataDir = "/var/lib/kafka/data"
 

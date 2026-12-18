@@ -1,7 +1,7 @@
 # ADR 0027: Agent commands for files, artifacts, host facts and autostart
 
 - Status: accepted
-- Date: 2026-11-20
+- Date: 2026-11-20, refined 2026-12-18 with the implementation
 - Extends: [ADR 0009](0009-agent-protocol.md)
 
 ## Context
@@ -10,42 +10,80 @@ The agent runs a closed set of typed commands: install Kafka, write the configur
 heap, format the storage, start, stop, report the status, wipe the data. Configuration, security,
 the JMX exporter, bounded log files and host checks need a few more, and secrets must stay
 confidential even on the insecure agent transport ([ADR 0017](0017-agent-transport-behind-proxies.md)).
+Hosts also need more than one data directory, a metadata directory and a log directory of their
+own choice.
 
 ## Decision
 
-- **Capabilities.** The agent announces what it supports in its hello message. The server
-  refuses a feature on a node whose agent lacks it and asks to upgrade the agent.
-- **Sealed payloads.** The agent creates an X25519 key pair in its state directory when it
-  enrolls and reports the public key. Secret payloads are encrypted for that key (NaCl sealed box)
-  and decrypted only by the agent.
-- **WriteFiles.** Writes files below the agent's managed directory for Kafka: TLS material, JAAS
-  files, the logging configuration, the exporter configuration. Names are relative and checked;
-  files are written atomically with mode `0640` and the group `kafka`; content may be sealed.
-- **InstallArtifact.** Downloads a jar with a SHA-256 checksum into the agent's directory, from
-  the mirror in `BROKERIUM_KAFKA_MIRROR` when one is set. The first artifact is the Prometheus JMX
-  exporter javaagent.
-- **WriteConfig** also carries `KAFKA_OPTS` for the javaagent (only a jar the agent installed,
-  with a host, a port and a configuration file it wrote) and `KAFKA_LOG4J_OPTS` for the logging
-  configuration it wrote. `agentcfg` validates both like the heap.
-- **Bounded logs.** Managed nodes get a logging configuration that deletes rolled files by count
-  and age: log4j2 for Kafka 4.x, log4j for 3.x. Limits default to 7 days and 100 files per log
-  and are part of the cluster configuration ([ADR 0025](0025-kafka-configuration.md)).
-- **Autostart.** `SetAutostart` enables `brokerium-kafka.service` while the node runs and
-  disables it when Brokerium stops the node; the install script grants exactly these two `systemctl`
-  calls. The agent starts Kafka after a reboot before it enrolls, so an expired certificate does
-  not keep Kafka down.
-- **Host facts.** Every few minutes the status carries the OS and kernel, memory, swap,
+- **Capabilities.** The agent announces what it supports in its hello message (`capabilities`,
+  field 3): `sealed-files`, `artifacts`, `autostart` (only agents that run Kafka as a systemd
+  unit), `host-facts`, `paths` and `logging`. The server stores the capabilities it knows with
+  the node and refuses a feature on a node whose agent lacks it, with an error that names the
+  agent version it needs and asks to run the install command again.
+- **Sealed payloads.** The agent creates an X25519 key pair in its state directory (`seal.key`,
+  mode 0600) when it first starts and keeps it across restarts and enrollments; it announces the
+  public key in every hello (`seal_public_key`, field 4). Secret payloads are encrypted for that
+  key with HPKE (RFC 9180, base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM, from
+  the Go standard library) instead of a NaCl sealed box, and decrypted only by the agent. The
+  HPKE info holds the node id, so a payload sealed for one node does not open on another one.
+- **WriteFiles** (field 17 of `Command`). Writes files below the agent's managed directory for
+  Kafka, `kafka/` in its state directory (mode 2750, group `kafka`): TLS material, JAAS files, the
+  exporter configuration. Names are relative, made of parts of letters, digits, `.`, `_` and `-`
+  that do not start with `.`, at most 1 MiB each; files are written atomically with mode `0640`
+  and the group `kafka`; content is plain or sealed; `remove` deletes files no longer wanted. The
+  logging configuration the agent writes itself is reserved.
+- **InstallArtifact** (field 18) downloads a file with a SHA-256 checksum into
+  `/opt/brokerium/artifacts/<kind>/<version>/`, from `<mirror>/<kind>/<version>/<file>` below
+  `BROKERIUM_KAFKA_MIRROR` first, then from the publisher, with a stall timeout, an overall
+  timeout and a size limit. Older versions stay until **RemoveArtifacts** (field 19), which keeps
+  the versions it is given and the one `KAFKA_OPTS` uses. The status reports the installed
+  artifacts. The first artifact is the Prometheus JMX exporter javaagent (`jmx-exporter`).
+- **WriteConfig** also carries `kafka_opts` (field 3) for the javaagent: only a jar the agent
+  installed, with a host, a port and a configuration file it wrote. Instead of `KAFKA_LOG4J_OPTS`
+  it carries the limits of the log files (`logging`, field 4), and the agent writes the logging
+  configuration and the option itself; and the `LOG_DIR` the server expects (`log_dir`, field 5).
+  `agentcfg` validates them like the heap; they go to `kafka.env` of the static unit, to the unit
+  an agent running as root writes, or to the environment of a child process.
+- **Bounded logs.** Managed nodes get a logging configuration with the appenders and loggers of
+  Kafka's default configuration of their line, rolled every hour: log4j2 for Kafka 4, whose
+  rollover deletes rolled files by count and age (`IfAccumulatedFileCount`, `IfLastModified`),
+  and log4j for 3.x, whose `DailyRollingFileAppender` deletes nothing, so the agent deletes the
+  rolled files every five minutes. Limits default to 7 days and 100 files per log; the server
+  sends these constants until they become part of the cluster configuration
+  ([ADR 0025](0025-kafka-configuration.md)). Adopted nodes keep their own configuration.
+- **Autostart.** `StartKafka` enables `brokerium-kafka.service` and `StopKafka` disables it
+  first, on agents with the capability `autostart`; there is no separate command. The agent
+  reconciles the unit when it starts, so hosts converted from earlier agents get it enabled. The
+  install script grants exactly `systemctl enable` and `systemctl disable` of that unit besides
+  start, stop and restart. After a reboot the agent starts Kafka of a unit that is not active
+  before it enrolls or connects, so an expired certificate or a used join token does not keep
+  Kafka down; a child process starts after the enrollment, since it ends with an agent that
+  cannot enroll.
+- **Host facts.** The hello carries host facts (`host_facts`, field 18 of `NodeStatus`), and so
+  does a later status or command result when the agent read them again: every five minutes and
+  after installing, starting, stopping or wiping Kafka. They are the OS and kernel, memory, swap,
   transparent huge pages, `net.core.rmem_max`, `net.core.wmem_max`, `vm.max_map_count`,
   `vm.swappiness`, the open-file and process limits of the Kafka process, whether its unit is
-  enabled, the Kafka jars in the installation, the size and count of the Kafka log files and the
-  Java version, read again after changes.
+  enabled, the Kafka jars in the installation it runs, the size and count of the files in the log
+  directory and, in the status, the Java version, read again with them. The server keeps the
+  latest facts apart from the status.
+- **Paths.** The install script takes `BROKERIUM_AGENT_KAFKA_DATA_DIRS` (several data directories;
+  `BROKERIUM_AGENT_KAFKA_DATA_DIR` stays), `BROKERIUM_AGENT_KAFKA_METADATA_DIR`,
+  `BROKERIUM_AGENT_KAFKA_LOG_DIR` and `BROKERIUM_AGENT_KAFKA_DIR`, checks them like `agentcfg`,
+  creates them for the `kafka` account and group and lets the agent unit write to them. The agent
+  reports them (`paths`, field 16) with the disk use of every data and metadata directory
+  (`directories`, field 17), formats and wipes all of them, and the server renders `log.dirs`,
+  `metadata.log.dir` and `LOG_DIR` from what it reports. Nodes whose agents report nothing keep
+  the defaults.
 - **Edition.** The commands serve both editions. Autostart and bounded logs are Community fixes;
   sealed payloads, files and artifacts are used by the Enterprise features `security` and
   `monitoring`; the checks on host facts belong to `problems`.
 
 ## Consequences
 
-- Agents older than 0.5.0 keep working with the commands they know; features that need the new
-  ones say which agent version they need.
-- Existing hosts run the install script again to get the new sudo rules.
+- Agents older than 0.5.0 keep working with the commands they know and ignore the new fields of
+  `WriteConfig`; features that need the new ones say which agent version they need. Servers older
+  than 0.5.0 ignore the new fields of the hello and the status.
+- Existing hosts run the install script again to get the new sudo rules; until then their Kafka
+  unit stays disabled and the agent starts Kafka after a reboot.
 - Secrets never cross the transport in clear text, whatever the transport is.

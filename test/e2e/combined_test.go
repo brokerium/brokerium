@@ -64,6 +64,7 @@ func TestCombinedNodes(t *testing.T) {
 	if roles[combined] != "combined 3" || len(roles) != 5 {
 		t.Errorf("nodes %v, want %s as combined node 3 among 5 nodes", roles, combined)
 	}
+	checkAgentNodes(t, c, id)
 
 	// The combined node is in the bootstrap servers and, with its controller listener, in the
 	// controller servers, from which the quorum can be read without any broker.

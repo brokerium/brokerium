@@ -65,8 +65,8 @@ advertised host of the host, formats the storage and starts the node. A host can
 its agent is connected, it runs no Kafka node, it belongs to no other cluster (a join token for
 a cluster reserves its host for that cluster) and its Kafka data directory is empty or holds
 the data of the same node. The dashboard offers these hosts; through the API, take their ids
-from `GET /api/v1/nodes`. Kafka stores its data in the data directory of the agent
-(`BROKERIUM_AGENT_KAFKA_DATA_DIR`, see the [installation](install.md#agents-on-virtual-machines-and-bare-metal)).
+from `GET /api/v1/nodes`. Kafka stores its data in the data directories of the agent
+(`BROKERIUM_AGENT_KAFKA_DATA_DIRS`, see [Kafka directories](install.md#kafka-directories)).
 Clusters that Brokerium creates accept clients without authentication; see
 [security](security.md#clusters-that-brokerium-creates).
 

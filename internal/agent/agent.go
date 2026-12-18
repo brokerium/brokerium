@@ -6,6 +6,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -24,6 +25,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,10 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 
+	"github.com/brokerium/brokerium/internal/agentcaps"
+	"github.com/brokerium/brokerium/internal/agentcfg"
+	"github.com/brokerium/brokerium/internal/agenthost"
+	"github.com/brokerium/brokerium/internal/agentseal"
 	"github.com/brokerium/brokerium/internal/version"
 	agentv1 "github.com/brokerium/brokerium/proto/brokerium/agent/v1"
 )
@@ -66,6 +72,15 @@ type Config struct {
 	DataDir      string
 	KafkaDir     string
 	KafkaDataDir string
+	// KafkaDataDirs replace KafkaDataDir when set: several data directories for JBOD.
+	KafkaDataDirs []string
+	// KafkaMetadataDir is metadata.log.dir; empty keeps the metadata log in the first data
+	// directory.
+	KafkaMetadataDir string
+	// KafkaLogDir is LOG_DIR of Kafka, by default logs below DataDir.
+	KafkaLogDir string
+	// ArtifactsDir holds the artifacts the agent installs.
+	ArtifactsDir string
 	Preinstalled string
 	Process      string
 	// KafkaConfig adopts an existing node: Kafka runs with this server.properties, which the
@@ -82,6 +97,8 @@ type Agent struct {
 	log   *slog.Logger
 	kafka *Kafka
 	node  identity
+	// seal opens the payloads the server sealed for this agent (ADR 0027).
+	seal *agentseal.Key
 }
 
 type identity struct {
@@ -98,7 +115,9 @@ func (id identity) transport() string {
 	return id.Transport
 }
 
-// Check validates the transport settings; empty ones take their defaults.
+// Check validates the transport settings and the directories; empty ones take their defaults.
+// Directories are cleaned, so that the ones earlier install scripts accepted, such as paths with
+// a trailing slash, keep working.
 func (c *Config) Check() error {
 	if c.Transport == "" {
 		c.Transport = TransportMTLS
@@ -116,20 +135,77 @@ func (c *Config) Check() error {
 	case c.CAFile != "" && (c.Transport != TransportInsecure || c.TLS != TLSSystem):
 		return errors.New("a CA file applies to the insecure transport with tls system only")
 	}
+	c.setDefaults()
+	if c.KafkaConfig != "" {
+		// An adopted node keeps the directories of its own server.properties.
+		return nil
+	}
+	if err := agentcfg.ValidateLayout(c.KafkaDataDirs, c.KafkaMetadataDir, c.KafkaLogDir); err != nil {
+		return fmt.Errorf("kafka directories: %w", err)
+	}
 	return nil
 }
 
-// New creates an agent.
+// setDefaults fills in the directories that are not set and cleans the others.
+func (c *Config) setDefaults() {
+	if len(c.KafkaDataDirs) == 0 {
+		c.KafkaDataDirs = []string{cmp.Or(c.KafkaDataDir, agenthost.DataDir)}
+	}
+	c.KafkaDataDirs = slices.Clone(c.KafkaDataDirs)
+	for i, d := range c.KafkaDataDirs {
+		c.KafkaDataDirs[i] = cleanDir(d)
+	}
+	if len(c.KafkaDataDirs) > 0 {
+		c.KafkaDataDir = c.KafkaDataDirs[0]
+	}
+	if c.KafkaLogDir == "" && c.DataDir != "" {
+		c.KafkaLogDir = filepath.Join(c.DataDir, agenthost.LogDir)
+	}
+	if c.ArtifactsDir == "" {
+		c.ArtifactsDir = agenthost.ArtifactsDir
+	}
+	c.KafkaMetadataDir, c.KafkaLogDir, c.ArtifactsDir = cleanDir(c.KafkaMetadataDir), cleanDir(c.KafkaLogDir), cleanDir(c.ArtifactsDir)
+}
+
+func cleanDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return filepath.Clean(dir)
+}
+
+// New creates an agent. The state directory and the seal key are required; Kafka directories the
+// agent cannot create are reported when they are used, so that the agent still connects.
 func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if err := cfg.Check(); err != nil {
 		return nil, err
 	}
-	for _, d := range []string{cfg.DataDir, cfg.KafkaDir, cfg.KafkaDataDir} {
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil { //nolint:gosec // Kafka traverses the state directory to read its configuration
+		return nil, err
+	}
+	for _, d := range append([]string{cfg.KafkaDir}, cfg.KafkaDataDirs...) {
 		if err := os.MkdirAll(d, 0o755); err != nil { //nolint:gosec // Kafka directories are shared with the kafka account
-			return nil, err
+			log.Warn("creating a Kafka directory", "dir", d, "error", err)
 		}
 	}
-	return &Agent{cfg: cfg, log: log, kafka: newKafka(cfg)}, nil
+	a := &Agent{cfg: cfg, log: log, kafka: newKafka(cfg)}
+	a.kafka.log = log
+	if err := a.loadSealKey(); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// capabilities are the capabilities the agent announces; autostart needs Kafka as a systemd
+// unit.
+func (a *Agent) capabilities() []string {
+	var out []string
+	for _, c := range agentcaps.All() {
+		if c != agentcaps.Autostart || a.cfg.Process == "systemd" {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func (a *Agent) path(name string) string { return filepath.Join(a.cfg.DataDir, name) }
@@ -142,6 +218,14 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.kafka.prepareUnit(); err != nil {
 		a.log.Warn("preparing the kafka unit", "error", err)
 	}
+	// Kafka of a systemd unit does not need the server: after a reboot it starts before the
+	// agent enrolls or connects, so an expired certificate, a used join token or a server that
+	// is down never keeps it down. A child process would end with an agent that fails to enroll.
+	systemd := a.cfg.Process == "systemd"
+	if systemd {
+		a.resume()
+	}
+	go a.kafka.maintain(ctx)
 	enrolled := a.loadIdentity() == nil
 	switched := enrolled && a.node.transport() != a.cfg.Transport
 	expired := enrolled && !switched && a.cfg.Token != "" && a.node.transport() == TransportMTLS && a.certificateExpired()
@@ -166,8 +250,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}
 	a.log.Info("agent identity", "node", a.node.NodeName, "id", a.node.NodeID, "transport", a.node.transport())
-	if err := a.kafka.Resume(); err != nil {
-		a.log.Warn("restarting kafka after agent restart", "error", err)
+	if !systemd {
+		a.resume()
 	}
 	backoff := time.Second
 	for {
@@ -189,6 +273,15 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		backoff = min(backoff*2, 30*time.Second)
 	}
+}
+
+// resume starts Kafka again if it ran before the agent or the host restarted, and enables or
+// disables its unit to match.
+func (a *Agent) resume() {
+	if err := a.kafka.Resume(); err != nil {
+		a.log.Warn("restarting kafka after agent restart", "error", err)
+	}
+	a.kafka.reconcileAutostart()
 }
 
 // deleted reports that the node was deleted in Brokerium and returns ErrNodeDeleted.
@@ -410,8 +503,21 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 		defer sendMu.Unlock()
 		return stream.Send(m)
 	}
+	// The hello carries host facts read now; later reports carry them when they were read again.
+	sent := a.kafka.refreshFacts()
+	var factsMu sync.Mutex
+	withFacts := func(st *agentv1.NodeStatus) *agentv1.NodeStatus {
+		factsMu.Lock()
+		defer factsMu.Unlock()
+		if f := a.kafka.facts(); f != sent {
+			st.HostFacts, sent = f, f
+		}
+		return st
+	}
+	hello := a.kafka.Status()
+	hello.HostFacts = sent
 	if err := send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Hello{Hello: &agentv1.Hello{
-		AgentVersion: version.Version, Status: a.kafka.Status()}}}); err != nil {
+		AgentVersion: version.Version, Status: hello, Capabilities: a.capabilities(), SealPublicKey: a.seal.PublicKey()}}}); err != nil {
 		if errors.Is(err, io.EOF) {
 			// The server ended the stream; Recv returns the status it ended it with.
 			_, err = stream.Recv()
@@ -430,7 +536,7 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 			case <-sctx.Done():
 				return
 			case <-t.C:
-				_ = send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Status{Status: a.kafka.Status()}})
+				_ = send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Status{Status: withFacts(a.kafka.Status())}})
 			}
 		}
 	}()
@@ -438,7 +544,10 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 	go func() {
 		for cmd := range commands {
 			res := a.execute(ctx, cmd)
-			res.Status = a.kafka.Status()
+			if changesFacts(cmd) {
+				a.kafka.refreshFacts()
+			}
+			res.Status = withFacts(a.kafka.Status())
 			_ = send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Result{Result: res}})
 		}
 	}()
@@ -454,6 +563,16 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 	}
 }
 
+// changesFacts reports whether a command changes host facts: the state of the Kafka unit, the
+// limits and jars of the Kafka process or its log files.
+func changesFacts(cmd *agentv1.Command) bool {
+	switch cmd.GetAction().(type) {
+	case *agentv1.Command_Install, *agentv1.Command_Start, *agentv1.Command_Stop, *agentv1.Command_Wipe:
+		return true
+	}
+	return false
+}
+
 // execute runs one command. Commands of a node run one after another.
 func (a *Agent) execute(ctx context.Context, cmd *agentv1.Command) *agentv1.CommandResult {
 	res := &agentv1.CommandResult{CommandId: cmd.GetId(), Ok: true}
@@ -462,7 +581,13 @@ func (a *Agent) execute(ctx context.Context, cmd *agentv1.Command) *agentv1.Comm
 	case *agentv1.Command_Install:
 		res.Output, err = a.kafka.Install(ctx, act.Install.GetVersion(), act.Install.GetMirrorUrl())
 	case *agentv1.Command_WriteConfig:
-		err = a.kafka.WriteConfig(act.WriteConfig.GetProperties(), act.WriteConfig.GetHeapOpts())
+		err = a.kafka.WriteConfig(act.WriteConfig)
+	case *agentv1.Command_WriteFiles:
+		res.Output, err = a.kafka.WriteFiles(act.WriteFiles.GetFiles(), act.WriteFiles.GetRemove(), a.openSealed)
+	case *agentv1.Command_InstallArtifact:
+		res.Output, err = a.kafka.InstallArtifact(ctx, act.InstallArtifact)
+	case *agentv1.Command_RemoveArtifacts:
+		res.Output, err = a.kafka.RemoveArtifacts(act.RemoveArtifacts.GetKind(), act.RemoveArtifacts.GetKeepVersions())
 	case *agentv1.Command_Format:
 		res.Output, err = a.kafka.Format(ctx, act.Format.GetClusterId(), act.Format.GetMode(), act.Format.GetInitialControllers())
 	case *agentv1.Command_Start:

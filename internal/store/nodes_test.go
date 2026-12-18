@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -151,3 +152,60 @@ func TestNodeAssignment(t *testing.T) {
 
 // errAny stands for any error in the table of TestNodeAssignment.
 var errAny = errors.New("any error")
+
+func TestNodeHelloAndHostFacts(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	n := &Node{Name: "test-" + NewID(), Status: json.RawMessage("{}")}
+	if err := s.CreateNode(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.DeleteNode(context.Background(), n.ID) })
+	get := func() *Node {
+		got, err := s.GetNode(ctx, n.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := get(); len(got.Capabilities) != 0 || got.Capabilities == nil || got.SealPublicKey != nil || got.HostFacts != nil {
+		t.Errorf("a new node: capabilities %v, key %x, facts %s", got.Capabilities, got.SealPublicKey, got.HostFacts)
+	}
+	key := make([]byte, 32)
+	key[31] = 9
+	if err := s.UpdateNodeHello(ctx, n.ID, "0.5.0", []string{"sealed-files", "paths"}, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateNodeStatus(ctx, n.ID, json.RawMessage(`{"running":true}`), json.RawMessage(`{"os":"Debian"}`)); err != nil {
+		t.Fatal(err)
+	}
+	// A status without facts keeps the facts reported before.
+	if err := s.UpdateNodeStatus(ctx, n.ID, json.RawMessage(`{"running":false}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	got := get()
+	if got.AgentVersion != "0.5.0" || len(got.Capabilities) != 2 || got.Capabilities[1] != "paths" || len(got.SealPublicKey) != 32 ||
+		got.SealPublicKey[31] != 9 {
+		t.Errorf("after the hello: %q %v %x", got.AgentVersion, got.Capabilities, got.SealPublicKey)
+	}
+	var facts, status map[string]any
+	if json.Unmarshal(got.HostFacts, &facts) != nil || facts["os"] != "Debian" || json.Unmarshal(got.Status, &status) != nil || status["running"] != false {
+		t.Errorf("facts %s, status %s", got.HostFacts, got.Status)
+	}
+	// A downgraded agent announces nothing again.
+	if err := s.UpdateNodeHello(ctx, n.ID, "0.3.2", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.AgentVersion != "0.3.2" || len(got.Capabilities) != 0 || got.SealPublicKey != nil {
+		t.Errorf("after the hello of an older agent: %q %v %x", got.AgentVersion, got.Capabilities, got.SealPublicKey)
+	}
+	raw, err := json.Marshal(get())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"capabilities":[]`, `"sealPublicKey":null`, `"hostFacts":{"os":"Debian"}`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("JSON of the node lacks %s: %s", want, raw)
+		}
+	}
+}

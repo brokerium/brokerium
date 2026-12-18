@@ -31,31 +31,46 @@ type Node struct {
 	// Kafka is stopped when the agent connects again.
 	KafkaStopPending bool   `json:"-"`
 	AgentVersion     string `json:"agentVersion"`
+	// Capabilities the agent announced in its last session hello (ADR 0027); none for agents
+	// before 0.5.0.
+	Capabilities []string `json:"capabilities"`
+	// SealPublicKey is the X25519 key of the agent that the server seals payloads for; nil for
+	// agents before 0.5.0.
+	SealPublicKey []byte `json:"sealPublicKey"`
 	// Transport of the last enrollment: mtls (client certificate) or insecure (node secret).
 	Transport       string `json:"transport"`
 	CertFingerprint string `json:"-"`
 	// PrevCertFingerprint is the certificate a renewal was requested with; it stays valid until
 	// the agent connects with the renewed certificate.
-	PrevCertFingerprint string            `json:"-"`
-	CertNotAfter        *time.Time        `json:"certNotAfter"`
-	Status              json.RawMessage   `json:"status"`
-	Labels              map[string]string `json:"labels"`
-	ProviderRef         string            `json:"providerRef"`
-	LastSeenAt          *time.Time        `json:"lastSeenAt"`
-	CreatedAt           time.Time         `json:"createdAt"`
+	PrevCertFingerprint string          `json:"-"`
+	CertNotAfter        *time.Time      `json:"certNotAfter"`
+	Status              json.RawMessage `json:"status"`
+	// HostFacts of the latest status that carried them; null before an agent from 0.5.0
+	// reported them.
+	HostFacts   json.RawMessage   `json:"hostFacts"`
+	Labels      map[string]string `json:"labels"`
+	ProviderRef string            `json:"providerRef"`
+	LastSeenAt  *time.Time        `json:"lastSeenAt"`
+	CreatedAt   time.Time         `json:"createdAt"`
 }
 
 const nodeColumns = `id, name, cluster_id, role, kafka_node_id, hostname, advertised_host, rack, kafka_stop_pending,
-	agent_version, transport, cert_fingerprint, prev_cert_fingerprint, cert_not_after, status, labels, provider_ref,
-	last_seen_at, created_at`
+	agent_version, capabilities, seal_public_key, transport, cert_fingerprint, prev_cert_fingerprint, cert_not_after, status,
+	host_facts, labels, provider_ref, last_seen_at, created_at`
 
 func scanNode(row scanner) (*Node, error) {
 	var n Node
-	var labels []byte
+	var labels, facts []byte
 	if err := row.Scan(&n.ID, &n.Name, &n.ClusterID, &n.Role, &n.KafkaNodeID, &n.Hostname, &n.AdvertisedHost, &n.Rack,
-		&n.KafkaStopPending, &n.AgentVersion, &n.Transport, &n.CertFingerprint, &n.PrevCertFingerprint, &n.CertNotAfter,
-		&n.Status, &labels, &n.ProviderRef, &n.LastSeenAt, &n.CreatedAt); err != nil {
+		&n.KafkaStopPending, &n.AgentVersion, &n.Capabilities, &n.SealPublicKey, &n.Transport, &n.CertFingerprint,
+		&n.PrevCertFingerprint, &n.CertNotAfter, &n.Status, &facts, &labels, &n.ProviderRef, &n.LastSeenAt, &n.CreatedAt); err != nil {
 		return nil, notFound(err)
+	}
+	if len(facts) > 0 {
+		n.HostFacts = facts
+	}
+	if n.Capabilities == nil {
+		n.Capabilities = []string{}
 	}
 	_ = json.Unmarshal(labels, &n.Labels)
 	return &n, nil
@@ -162,9 +177,29 @@ func (s *Store) ConfirmNodeCertificate(ctx context.Context, id, fingerprint stri
 	return err
 }
 
-// UpdateNodeStatus stores the latest status reported by the agent.
-func (s *Store) UpdateNodeStatus(ctx context.Context, id string, status json.RawMessage) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE nodes SET status=$2, last_seen_at=now() WHERE id=$1`, id, jsonOrEmpty(status))
+// UpdateNodeStatus stores the latest status reported by the agent, and its host facts when the
+// status carried them; other statuses keep the facts reported before.
+func (s *Store) UpdateNodeStatus(ctx context.Context, id string, status, hostFacts json.RawMessage) error {
+	var facts any
+	if len(hostFacts) > 0 {
+		facts = string(hostFacts)
+	}
+	_, err := s.Pool.Exec(ctx, `UPDATE nodes SET status=$2, host_facts=COALESCE($3::jsonb, host_facts), last_seen_at=now() WHERE id=$1`,
+		id, jsonOrEmpty(status), facts)
+	return err
+}
+
+// UpdateNodeHello stores what the agent of a node announced in its session hello: its version,
+// its capabilities and its seal key, none of them for agents before 0.5.0.
+func (s *Store) UpdateNodeHello(ctx context.Context, id, agentVersion string, capabilities []string, sealPublicKey []byte) error {
+	if capabilities == nil {
+		capabilities = []string{}
+	}
+	if len(sealPublicKey) == 0 {
+		sealPublicKey = nil
+	}
+	_, err := s.Pool.Exec(ctx, `UPDATE nodes SET agent_version=$2, capabilities=$3, seal_public_key=$4 WHERE id=$1`,
+		id, agentVersion, capabilities, sealPublicKey)
 	return err
 }
 

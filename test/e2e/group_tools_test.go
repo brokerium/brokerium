@@ -259,9 +259,25 @@ func TestEnterpriseGroupTools(t *testing.T) {
 	if _, source := defaults.lookup(key); source == "DYNAMIC_DEFAULT_BROKER_CONFIG" {
 		t.Errorf("the dry run set %s", key)
 	}
+	// The broker applies a change a moment after the controller confirmed it.
+	describeUntil := func(done func(clusterDefaults) bool) clusterDefaults {
+		t.Helper()
+		var d clusterDefaults
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			c.must(http.StatusOK, "GET", defaultsPath, nil, &d)
+			if done(d) || time.Now().After(deadline) {
+				return d
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
 	set["dryRun"] = false
 	c.must(http.StatusOK, "PATCH", defaultsPath, set, &change)
-	c.must(http.StatusOK, "GET", defaultsPath, nil, &defaults)
+	defaults = describeUntil(func(d clusterDefaults) bool {
+		_, source := d.lookup(key)
+		return source == "DYNAMIC_DEFAULT_BROKER_CONFIG"
+	})
 	if value, source := defaults.lookup(key); value != "16000" || source != "DYNAMIC_DEFAULT_BROKER_CONFIG" {
 		t.Errorf("%s after setting it = %q from %s", key, value, source)
 	}
@@ -278,7 +294,10 @@ func TestEnterpriseGroupTools(t *testing.T) {
 	}
 	c.must(http.StatusOK, "PATCH", defaultsPath, map[string]any{"delete": []string{key}}, &change)
 	removed = true
-	c.must(http.StatusOK, "GET", defaultsPath, nil, &defaults)
+	defaults = describeUntil(func(d clusterDefaults) bool {
+		_, source := d.lookup(key)
+		return source != "DYNAMIC_DEFAULT_BROKER_CONFIG"
+	})
 	if _, source := defaults.lookup(key); source == "DYNAMIC_DEFAULT_BROKER_CONFIG" {
 		t.Errorf("%s is still set for the cluster", key)
 	}
