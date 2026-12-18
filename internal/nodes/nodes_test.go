@@ -18,7 +18,7 @@ import (
 func TestRenderController(t *testing.T) {
 	t.Parallel()
 	s := settingsOf(&store.Cluster{Settings: map[string]any{"portBase": 21000}})
-	p := renderProperties(s, true, RoleController, "delta-c1", defaultDirs, 1, "", "dynamic", quorumBootstrap([]string{"delta-c1", "delta-c2"}))
+	p := renderProperties(s, true, RoleController, "delta-c1", defaultDirs, 1, "", "dynamic", quorumBootstrap([]string{"delta-c1", "delta-c2"}, DefaultControllerPort))
 	want := map[string]string{
 		"node.id":                             "1",
 		"process.roles":                       "controller",
@@ -311,8 +311,8 @@ func TestRenderAdvertisedHosts(t *testing.T) {
 	}
 	m := &Manager{}
 	for _, tt := range tests {
-		broker := renderProperties(s, false, RoleBroker, tt.host, defaultDirs, 101, "rack-a", "dynamic", quorumBootstrap([]string{tt.host}))
-		ctrl := renderProperties(s, false, RoleController, tt.host, defaultDirs, 1, "", "dynamic", quorumBootstrap([]string{tt.host}))
+		broker := renderProperties(s, false, RoleBroker, tt.host, defaultDirs, 101, "rack-a", "dynamic", quorumBootstrap([]string{tt.host}, DefaultControllerPort))
+		ctrl := renderProperties(s, false, RoleController, tt.host, defaultDirs, 1, "", "dynamic", quorumBootstrap([]string{tt.host}, DefaultControllerPort))
 		switch {
 		case broker["advertised.listeners"] != tt.listener:
 			t.Errorf("%s: broker advertises %q, want %q", tt.host, broker["advertised.listeners"], tt.listener)

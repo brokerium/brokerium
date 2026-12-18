@@ -31,7 +31,7 @@ func savedSettings(t *testing.T, provider string, brokers int) map[string]any {
 		}
 		f = fleetOf(nodes...)
 	}
-	planned, err := (&Manager{}).bootstrapPlan(plannerFor(c, nil), f, params, nil)
+	planned, err := (&Manager{}).bootstrapPlan(t.Context(), plannerFor(c, nil), f, params, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,14 +3,17 @@
 package nodes
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
+	"path"
 	"slices"
 	"sort"
 	"strconv"
@@ -60,6 +63,19 @@ type Settings struct {
 	Image             string   `json:"image"`
 	// ControllerBootstrapServers lets the server read the quorum when no broker answers.
 	ControllerBootstrapServers []string `json:"controllerBootstrapServers,omitempty"`
+	// ControllerSecurity is how the server connects to the controller listener when it differs
+	// from the connection of the cluster.
+	ControllerSecurity *ControllerSecurity `json:"controllerSecurity,omitempty"`
+	// Listeners are the listeners of the nodes; none for DefaultListeners (ADR 0026).
+	Listeners *Listeners `json:"listeners,omitempty"`
+	// Security are the choices about certificates and authorization of clusters with listeners.
+	Security *Security `json:"security,omitempty"`
+}
+
+// ControllerSecurity is the security protocol and the SASL mechanism of the controller listener.
+type ControllerSecurity struct {
+	Protocol      string `json:"protocol"`
+	SASLMechanism string `json:"saslMechanism,omitempty"`
 }
 
 func settingsOf(c *store.Cluster) Settings {
@@ -255,22 +271,28 @@ func classify(nodes []*store.Node) managed {
 }
 
 // quorumBootstrap lists controller endpoints for controller.quorum.bootstrap.servers.
-func quorumBootstrap(hosts []string) string {
+func quorumBootstrap(hosts []string, port int) string {
 	var parts []string
 	for _, h := range hosts {
-		parts = append(parts, net.JoinHostPort(h, "9093"))
+		parts = append(parts, net.JoinHostPort(h, strconv.Itoa(port)))
 	}
 	return strings.Join(parts, ",")
 }
 
-// brokerAddress is how clients reach a managed broker: Docker lab nodes publish their listener
-// on localhost, and a server in a container on the lab network reaches their internal listener
-// by container name; agent nodes are reached at their advertised host.
+// controllerPortOf is the port of the controller listener of a cluster.
+func controllerPortOf(s Settings, docker bool) int {
+	return listenersOf(s, docker).Controller.Port
+}
+
+// brokerAddress is how the server reaches a managed broker on the listener it registers on:
+// Docker lab nodes publish that listener on localhost, and a server in a container on the lab
+// network reaches it by container name; agent nodes are reached at their advertised host.
 func (m *Manager) brokerAddress(s Settings, docker bool, host string, id int32) string {
 	if docker && !m.Cfg.ServerInContainer {
 		return fmt.Sprintf("localhost:%d", s.PortBase+int(id))
 	}
-	return net.JoinHostPort(host, "9092")
+	reg, _ := listenersOf(s, docker).registration(securityOf(s).Certificates != CertificatesNodes)
+	return net.JoinHostPort(host, strconv.Itoa(reg.Port))
 }
 
 // controllerAddress is how the server reaches the controller of a managed controller or combined
@@ -279,7 +301,7 @@ func (m *Manager) controllerAddress(s Settings, docker bool, role, host string, 
 	if docker && !m.Cfg.ServerInContainer {
 		return fmt.Sprintf("localhost:%d", controllerPort(s, role, id))
 	}
-	return net.JoinHostPort(host, "9093")
+	return net.JoinHostPort(host, strconv.Itoa(controllerPortOf(s, docker)))
 }
 
 // controllerPort is the port on localhost that publishes the controller listener of a node of a
@@ -340,20 +362,60 @@ func dirsOf(docker bool, n *store.Node) (nodeDirs, error) {
 	return d, nil
 }
 
-// renderProperties builds server.properties for a node before the configuration of its cluster
-// is applied (see configure): the keys Brokerium owns and its defaults. host is the container name
-// of a Docker node and the advertised host of an agent node, dirs its Kafka directories. quorum is
-// either a bootstrap server list (dynamic) or a voters string (static). Docker lab nodes get a
-// second client listener published on localhost; agent nodes have one, advertised on their host.
-// Combined nodes have the client listeners of a broker and the controller listener of a
-// controller.
-func renderProperties(s Settings, docker bool, role, host string, dirs nodeDirs, id int32, rack, quorumKind, quorum string) map[string]string {
+// nodeRender is what renderServer needs to know about a node.
+type nodeRender struct {
+	settings Settings
+	docker   bool
+	role     string
+	// host is the container name of a Docker node and the advertised host of an agent node.
+	host string
+	// bind is the address the listeners of an agent node bind to; empty for 0.0.0.0.
+	bind       string
+	dirs       nodeDirs
+	id         int32
+	rack       string
+	quorumKind string
+	// quorum is either a bootstrap server list (dynamic) or a voters string (static).
+	quorum string
+	// security is the material of clusters with TLS or SASL listeners; nil for the others.
+	security *renderSecurity
+}
+
+// renderSecurity is the security material that the server.properties of a node refer to.
+type renderSecurity struct {
+	// tlsDir is the directory of node.pem and ca.pem on the node.
+	tlsDir string
+	// adminPassword and brokerPassword are the passwords of AdminUser and BrokerUser, users the
+	// passwords of the users of the cluster.
+	adminPassword, brokerPassword string
+	users                         map[string]string
+	// nodePrincipals are the principals of the certificates of the nodes, adminPrincipal the one
+	// of the client certificate of Brokerium; empty without one.
+	nodePrincipals []string
+	adminPrincipal string
+}
+
+// Names of the PEM files of TLS listeners in the managed directory of an agent: the key with the
+// certificate and its chain, and the CA certificates the listeners trust.
+const (
+	tlsDir         = "tls"
+	keystoreFile   = "node.pem"
+	truststoreFile = "ca.pem"
+)
+
+// renderServer builds server.properties for a node before the configuration of its cluster is
+// applied (see configure): the keys Brokerium owns and its defaults. It returns the keys that hold
+// secrets apart. Docker lab nodes publish the listener Brokerium registers on a second time, as
+// EXTERNAL on localhost; agent nodes advertise their listeners on their host. Combined nodes have
+// the client listeners of a broker and the controller listener of a controller.
+func renderServer(r nodeRender) (props, secret map[string]string) {
+	s, dirs := r.settings, r.dirs
 	p := map[string]string{
-		"node.id":                   strconv.Itoa(int(id)),
-		"controller.listener.names": "CONTROLLER",
+		"node.id":                   strconv.Itoa(int(r.id)),
+		"controller.listener.names": ControllerListener,
 		"log.dirs":                  strings.Join(dirs.data, ","),
-		// ACLs are enforced once defined; without any ACL access stays open, and the
-		// PLAINTEXT lab principal remains a super user.
+		// ACLs are enforced once defined; without authentication access stays open, and the
+		// PLAINTEXT principal remains a super user.
 		"authorizer.class.name":          "org.apache.kafka.metadata.authorizer.StandardAuthorizer",
 		"allow.everyone.if.no.acl.found": "true",
 		"super.users":                    "User:ANONYMOUS",
@@ -361,49 +423,145 @@ func renderProperties(s Settings, docker bool, role, host string, dirs nodeDirs,
 	if dirs.metadata != "" {
 		p["metadata.log.dir"] = dirs.metadata
 	}
-	for k, d := range defaultsFor(s, docker, role) {
+	for k, d := range defaultsFor(s, r.docker, r.role) {
 		p[k] = d.Value
 	}
-	if quorumKind == "static" {
-		p["controller.quorum.voters"] = quorum
+	if r.quorumKind == "static" {
+		p["controller.quorum.voters"] = r.quorum
 	} else {
-		p["controller.quorum.bootstrap.servers"] = quorum
+		p["controller.quorum.bootstrap.servers"] = r.quorum
 	}
-	controller := "CONTROLLER://" + net.JoinHostPort(host, "9093")
-	controllerBind := controller
-	if !docker {
-		controllerBind = "CONTROLLER://0.0.0.0:9093"
+	if r.rack != "" && runsBroker(r.role) {
+		p["broker.rack"] = r.rack
 	}
-	if role == RoleController {
+	ls, sec := listenersOf(s, r.docker), securityOf(s)
+	canIssue := sec.Certificates != CertificatesNodes
+	bind := cmp.Or(r.bind, "0.0.0.0")
+	ctl := ls.Controller
+	ctlBind := bind
+	if r.docker {
+		ctlBind = r.host
+	}
+	controller := ControllerListener + "://" + net.JoinHostPort(r.host, strconv.Itoa(ctl.Port))
+	controllerBind := ControllerListener + "://" + net.JoinHostPort(ctlBind, strconv.Itoa(ctl.Port))
+	protocolMap := []string{ControllerListener + ":" + ctl.Protocol}
+	if r.role == RoleController {
 		p["process.roles"] = "controller"
 		p["listeners"] = controllerBind
 		p["advertised.listeners"] = controller
-		p["listener.security.protocol.map"] = "CONTROLLER:PLAINTEXT"
-		return p
-	}
-	var listeners, advertised []string
-	if docker {
-		port := s.PortBase + int(id)
-		listeners = []string{"INTERNAL://0.0.0.0:9092", fmt.Sprintf("EXTERNAL://0.0.0.0:%d", port)}
-		advertised = []string{"INTERNAL://" + net.JoinHostPort(host, "9092"), fmt.Sprintf("EXTERNAL://localhost:%d", port)}
-		p["inter.broker.listener.name"] = "INTERNAL"
-		p["listener.security.protocol.map"] = "CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT"
 	} else {
-		listeners = []string{"PLAINTEXT://0.0.0.0:9092"}
-		advertised = []string{"PLAINTEXT://" + net.JoinHostPort(host, "9092")}
-		p["inter.broker.listener.name"] = "PLAINTEXT"
-		p["listener.security.protocol.map"] = "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+		var listeners, advertised []string
+		for _, l := range ls.Clients {
+			port := strconv.Itoa(l.Port)
+			listeners = append(listeners, l.Name+"://"+net.JoinHostPort(bind, port))
+			advertised = append(advertised, l.Name+"://"+net.JoinHostPort(r.host, port))
+			protocolMap = append(protocolMap, l.Name+":"+l.Protocol)
+		}
+		if r.docker {
+			port := s.PortBase + int(r.id)
+			listeners = append(listeners, fmt.Sprintf("%s://0.0.0.0:%d", externalListener, port))
+			advertised = append(advertised, fmt.Sprintf("%s://localhost:%d", externalListener, port))
+			protocolMap = append(protocolMap, externalListener+":"+ls.published(canIssue).Protocol)
+		}
+		p["process.roles"] = "broker"
+		if r.role == RoleCombined {
+			p["process.roles"] = "broker,controller"
+			listeners = append(listeners, controllerBind)
+			advertised = append(advertised, controller)
+		}
+		p["listeners"] = strings.Join(listeners, ",")
+		p["advertised.listeners"] = strings.Join(advertised, ",")
+		p["inter.broker.listener.name"] = ls.InterBroker
 	}
-	p["process.roles"] = "broker"
-	if role == RoleCombined {
-		p["process.roles"] = "broker,controller"
-		listeners = append(listeners, controllerBind)
-		advertised = append(advertised, controller)
+	p["listener.security.protocol.map"] = strings.Join(protocolMap, ",")
+	secret = map[string]string{}
+	if r.security != nil {
+		renderSecurityKeys(p, secret, r, ls, sec)
 	}
-	p["listeners"] = strings.Join(listeners, ",")
-	p["advertised.listeners"] = strings.Join(advertised, ",")
-	if rack != "" {
-		p["broker.rack"] = rack
+	return p, secret
+}
+
+// renderSecurityKeys sets the TLS, SASL and authorization keys of the listeners of a node.
+func renderSecurityKeys(p, secret map[string]string, r nodeRender, ls Listeners, sec Security) {
+	m := r.security
+	canIssue := sec.Certificates != CertificatesNodes
+	ib := ls.interBroker()
+	for _, l := range ls.node(r.role, r.docker, canIssue) {
+		prefix := "listener.name." + strings.ToLower(l.Name) + "."
+		if l.tls() {
+			p[prefix+"ssl.keystore.type"] = "PEM"
+			p[prefix+"ssl.keystore.location"] = path.Join(m.tlsDir, keystoreFile)
+			p[prefix+"ssl.truststore.type"] = "PEM"
+			p[prefix+"ssl.truststore.location"] = path.Join(m.tlsDir, truststoreFile)
+			p[prefix+"ssl.client.auth"] = l.clientAuth()
+		}
+		if !l.sasl() {
+			continue
+		}
+		p[prefix+"sasl.enabled.mechanisms"] = strings.Join(l.Mechanisms, ",")
+		for _, mech := range l.Mechanisms {
+			// The nodes log in on the inter-broker listener with its mechanism and on the
+			// controller listener with PLAIN.
+			client := (l.Name == ib.Name && mech == ib.mechanism()) || l.Name == ControllerListener
+			secret[prefix+strings.ToLower(mech)+".sasl.jaas.config"] = jaas(l, mech, client, m)
+		}
 	}
-	return p
+	if ib.sasl() && runsBroker(r.role) {
+		p["sasl.mechanism.inter.broker.protocol"] = ib.mechanism()
+	}
+	if ls.Controller.sasl() {
+		p["sasl.mechanism.controller.protocol"] = MechanismPlain
+	}
+	if !ls.usesSASL() && !ls.nodeCertificates() && !ls.authenticated() {
+		return
+	}
+	var supers []string
+	if !ls.authenticated() || !ib.authenticatesNodes() || !ls.Controller.authenticatesNodes() {
+		supers = append(supers, "User:ANONYMOUS")
+	}
+	if ls.usesSASL() {
+		supers = append(supers, "User:"+AdminUser)
+	}
+	if ls.brokerUser() {
+		supers = append(supers, "User:"+BrokerUser)
+	}
+	if m.adminPrincipal != "" {
+		supers = append(supers, m.adminPrincipal)
+	}
+	if ls.nodeCertificates() {
+		supers = append(supers, m.nodePrincipals...)
+	}
+	p["super.users"] = strings.Join(slices.Compact(supers), ";")
+	if ls.authenticated() && !sec.AllowEveryoneIfNoACL {
+		p["allow.everyone.if.no.acl.found"] = "false"
+	}
+}
+
+// jaas is the JAAS configuration of a SASL mechanism of a listener. PLAIN checks the passwords of
+// its users: Brokerium and the users of the cluster on client listeners, Brokerium and the nodes on
+// the controller listener. client adds the credentials the nodes log in with.
+func jaas(l Listener, mech string, client bool, m *renderSecurity) string {
+	var b strings.Builder
+	if mech == MechanismPlain {
+		b.WriteString("org.apache.kafka.common.security.plain.PlainLoginModule required")
+	} else {
+		b.WriteString("org.apache.kafka.common.security.scram.ScramLoginModule required")
+	}
+	if client {
+		fmt.Fprintf(&b, ` username="%s" password="%s"`, BrokerUser, m.brokerPassword)
+	}
+	if mech == MechanismPlain {
+		users := map[string]string{AdminUser: m.adminPassword}
+		if client {
+			users[BrokerUser] = m.brokerPassword
+		}
+		if l.Name != ControllerListener {
+			maps.Copy(users, m.users)
+		}
+		for _, u := range slices.Sorted(maps.Keys(users)) {
+			fmt.Fprintf(&b, ` user_%s="%s"`, u, users[u])
+		}
+	}
+	b.WriteString(";")
+	return b.String()
 }

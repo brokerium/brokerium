@@ -12,10 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/agentgw"
@@ -23,8 +26,10 @@ import (
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/kafka"
 	"github.com/brokerium/brokerium/internal/kafkacompat"
+	"github.com/brokerium/brokerium/internal/kafkatls"
 	"github.com/brokerium/brokerium/internal/ops"
 	"github.com/brokerium/brokerium/internal/provider/docker"
+	"github.com/brokerium/brokerium/internal/secrets"
 	"github.com/brokerium/brokerium/internal/store"
 )
 
@@ -53,6 +58,11 @@ type Manager struct {
 	DockerClusters *docker.Detector
 	// Releases lists the Kafka releases that upgrades offer; nil for the built-in list.
 	Releases *kafkacompat.Releases
+	// Box seals the security material of clusters, KafkaCA issues the certificates of their
+	// listeners (ADR 0026), CertLifetime is their lifetime; 0 for kafkatls.CertLifetime.
+	Box          *secrets.Box
+	KafkaCA      *kafkatls.Store
+	CertLifetime time.Duration
 }
 
 var versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
@@ -241,6 +251,9 @@ type bootstrapParams struct {
 	Quorum      string       `json:"quorum"`
 	PortBase    int          `json:"portBase"`
 	Nodes       []hostChoice `json:"nodes"`
+	// Listeners and Security need the Enterprise feature security.
+	Listeners *Listeners `json:"listeners"`
+	Security  *Security  `json:"security"`
 }
 
 // hostChoice is a host chosen for a node of a new agent cluster.
@@ -278,10 +291,10 @@ func (m *Manager) planBootstrap(ctx context.Context, p *ops.Planner, raw json.Ra
 	if p.Cluster.Provider == store.ProviderDocker {
 		used = m.usedPortBases(ctx, p.Cluster.ID)
 	}
-	return m.bootstrapPlan(p, f, params, used)
+	return m.bootstrapPlan(ctx, p, f, params, used)
 }
 
-func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams, usedPortBases map[int]bool) (*ops.Planned, error) {
+func (m *Manager) bootstrapPlan(ctx context.Context, p *ops.Planner, f fleet, params bootstrapParams, usedPortBases map[int]bool) (*ops.Planned, error) {
 	if params.Version == "" {
 		params.Version = DefaultKafkaVersion
 	}
@@ -330,11 +343,21 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 	}
 	rf := min(3, len(brokers))
 	s.ReplicationFactor, s.MinISR = rf, min(2, rf)
+	custom := params.Listeners != nil || params.Security != nil
+	if custom {
+		ls, sec, err := m.newClusterSecurity(ctx, p.Cluster, docker, params, members, s.PortBase)
+		if err != nil {
+			return nil, err
+		}
+		s.Listeners, s.Security = &ls, &sec
+	}
 	s = settingsOf(&store.Cluster{Provider: p.Cluster.Provider, Settings: s.toMap()})
+	ls, sec := listenersOf(s, docker), securityOf(s)
+	scram := len(ls.scramMechanisms()) > 0
 
 	var hosts, initial, static []string
 	for _, c := range voters {
-		addr := net.JoinHostPort(c.host(), "9093")
+		addr := net.JoinHostPort(c.host(), strconv.Itoa(ls.Controller.Port))
 		hosts = append(hosts, c.host())
 		s.ControllerBootstrapServers = append(s.ControllerBootstrapServers, m.controllerAddress(s, docker, c.role, c.host(), c.id))
 		initial = append(initial, fmt.Sprintf("%d@%s:%s", c.id, addr, RandomUUID()))
@@ -349,14 +372,15 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 		steps = append(steps, checkHostsStep(s.KafkaClusterID, members))
 	}
 	steps = append(steps, ops.StepSpec{Name: "Save cluster settings", Kind: KindSetSettings,
-		Args: NodeArgs{Settings: &s, BootstrapServers: bootstrap}})
-	quorumKind, quorum, mode := "dynamic", quorumBootstrap(hosts), "initial"
+		Args: NodeArgs{Settings: &s, BootstrapServers: bootstrap, Register: custom}})
+	quorumKind, quorum, mode := "dynamic", quorumBootstrap(hosts, ls.Controller.Port), "initial"
 	if params.Quorum == "static" {
 		quorumKind, quorum, mode = "static", strings.Join(static, ","), "static"
 	}
 	for _, c := range voters {
 		a := c.args()
 		a.Mode, a.InitialControllers, a.Version, a.QuorumKind, a.Quorum = mode, strings.Join(initial, ","), params.Version, quorumKind, quorum
+		a.Scram = scram
 		steps = append(steps, startSteps(a)...)
 	}
 	for _, b := range brokers {
@@ -377,6 +401,10 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 	counts := counted(len(voters)-combined, "controller(s)", combined, "combined node(s)", len(brokers)-combined, "broker(s)")
 	doc := ops.PlanDoc{Summary: fmt.Sprintf("Create %s running Kafka %s with a %s quorum", counts, params.Version, params.Quorum),
 		Details: map[string]any{"kafkaClusterId": s.KafkaClusterID, "bootstrapServers": bootstrap}}
+	if custom {
+		maps.Copy(doc.Details, securityDetails(ls, sec))
+		doc.Warnings = append(doc.Warnings, securityWarnings(ls, sec)...)
+	}
 	if docker {
 		doc.Details["portBase"] = s.PortBase
 	} else {
@@ -1114,7 +1142,7 @@ func migratePlan(p *ops.Planner, mn managed) (*ops.Planned, error) {
 	nodes := orderedNodes(mn, p.View.Health.QuorumLeader)
 	for _, n := range nodes {
 		a := nodeArgs(p.Cluster, n)
-		a.Rack, a.QuorumKind, a.Quorum = rackOf(p, n), "dynamic", quorumBootstrap(hosts)
+		a.Rack, a.QuorumKind, a.Quorum = rackOf(p, n), "dynamic", quorumBootstrap(hosts, controllerPortOf(s, docker))
 		steps = append(steps, ops.StepSpec{Name: "Restart " + n.Name + " with bootstrap servers", Kind: KindRestart, Args: a})
 	}
 	steps = append(steps, ops.StepSpec{Name: "Wait for the quorum", Kind: KindWaitQuorum, Args: NodeArgs{ExpectVoters: len(mn.controllers)}})

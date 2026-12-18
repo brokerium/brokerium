@@ -30,7 +30,8 @@ func TestCatalog(t *testing.T) {
 		}
 		seen[f.ID] = true
 	}
-	for id, title := range map[string]string{MessageTools: "Message tools", Monitoring: "Monitoring", Configuration: "Configuration"} {
+	for id, title := range map[string]string{MessageTools: "Message tools", Monitoring: "Monitoring", Configuration: "Configuration",
+		Security: "Security"} {
 		if f, ok := Lookup(id); !ok || f.Title != title {
 			t.Errorf("Lookup(%q) = %+v, %v", id, f, ok)
 		}
