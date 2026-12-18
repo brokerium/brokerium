@@ -63,8 +63,10 @@ type Kafka struct {
 
 	javaAt time.Time
 	java   string
-	// hostFacts were read last by refreshFacts.
-	hostFacts *agentv1.HostFacts
+	// hostFacts were read last by refreshFacts, which reads them again after factsRetry when the
+	// Kafka JVM was not up yet.
+	hostFacts  *agentv1.HostFacts
+	factsRetry time.Duration
 }
 
 type nodeState struct {
@@ -81,7 +83,7 @@ func newKafka(cfg Config) *Kafka {
 	cfg.setDefaults()
 	k := &Kafka{cfg: cfg, log: slog.New(slog.DiscardHandler), state: nodeState{Installed: map[string]string{}}, root: os.Geteuid() == 0,
 		run: runCommand, systemctl: lookSystemctl(), unitFile: filepath.Join(agenthost.UnitDir, kafkaUnit), proc: os.DirFS("/proc"),
-		host: os.DirFS("/")}
+		host: os.DirFS("/"), factsRetry: 30 * time.Second}
 	if raw, err := os.ReadFile(k.statePath()); err == nil {
 		_ = json.Unmarshal(raw, &k.state)
 	}

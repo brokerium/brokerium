@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -84,6 +85,41 @@ func TestHostFacts(t *testing.T) {
 		t.Errorf("Kafka jars %q", f.GetKafkaJars())
 	case f.GetLogDirBytes() != 125 || f.GetLogDirFiles() != 3:
 		t.Errorf("log directory: %d bytes in %d files", f.GetLogDirBytes(), f.GetLogDirFiles())
+	}
+}
+
+// TestFactsReadAgainOnceKafkaRuns reads the facts of a Kafka that should run while its unit has
+// no main process yet: they are read once more a moment later, with the limits of its JVM.
+func TestFactsReadAgainOnceKafkaRuns(t *testing.T) {
+	t.Parallel()
+	k, cmds := newUnitKafka(t, false)
+	k.state.Running, k.factsRetry, k.host = true, 10*time.Millisecond, fstest.MapFS{}
+	proc := newFakeProc(1763625600)
+	proc.add(4242, 1, 500, "54321", kafkaArgs(jars(filepath.Join(k.currentLink(), "libs"), "kafka-clients-4.3.1.jar"))...)
+	proc.fs["4242/limits"] = &fstest.MapFile{Data: []byte(limits)}
+	k.proc = proc.fs
+	var mu sync.Mutex
+	mainPID := "0"
+	cmds.reply = func(_ string, args []string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if slices.Contains(args, "MainPID") {
+			return []byte(mainPID + "\n"), nil
+		}
+		return nil, nil
+	}
+	if f := k.refreshFacts(); f.GetKafkaOpenFilesLimit() != 0 {
+		t.Fatalf("limits of a Kafka without a main process: %d", f.GetKafkaOpenFilesLimit())
+	}
+	mu.Lock()
+	mainPID = "4242"
+	mu.Unlock()
+	deadline := time.Now().Add(10 * time.Second)
+	for k.facts().GetKafkaOpenFilesLimit() != 1000000 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the facts were not read again once Kafka ran: %v", k.facts())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

@@ -43,8 +43,21 @@ func (k *Kafka) facts() *agentv1.HostFacts {
 	return k.hostFacts
 }
 
-// refreshFacts reads the host facts and the Java version again.
+// refreshFacts reads the host facts and the Java version again. The limits and jars come from the
+// Kafka JVM, which starts a moment after its unit or child process: when Kafka should run but no
+// JVM was found, as right after a start, the facts are read once more after k.factsRetry.
 func (k *Kafka) refreshFacts() *agentv1.HostFacts {
+	f := k.readFacts()
+	k.mu.Lock()
+	running := k.state.Running
+	k.mu.Unlock()
+	if running && f.GetKafkaOpenFilesLimit() == 0 {
+		time.AfterFunc(k.factsRetry, func() { k.readFacts() })
+	}
+	return f
+}
+
+func (k *Kafka) readFacts() *agentv1.HostFacts {
 	k.readJavaVersion()
 	f := k.collectFacts(time.Now())
 	k.mu.Lock()
