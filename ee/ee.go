@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/brokerium/brokerium/ee/configuration"
 	"github.com/brokerium/brokerium/ee/licensing"
 	"github.com/brokerium/brokerium/ee/messagetools"
 	"github.com/brokerium/brokerium/internal/api"
@@ -48,13 +49,18 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	edition.SetManager(m)
 	go m.Run(ctx, evaluateEvery)
 	d.Engine.Register(messagetools.OperationTypes(), messagetools.StepKinds())
-	return []api.Extension{featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes}}, nil
+	settings := &configuration.Service{Store: d.Store, Clusters: d.Clusters, Engine: d.Engine}
+	d.Engine.Register(settings.OperationTypes(), settings.StepKinds())
+	return []api.Extension{
+		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
+		featureRoutes{feature: edition.Configuration, routes: settings.Routes},
+	}, nil
 }
 
 // featureRoutes registers the routes of an Enterprise feature behind its license check.
 type featureRoutes struct {
 	feature string
-	routes  func(s *api.Server) []messagetools.Route
+	routes  func(s *api.Server) []api.Route
 }
 
 func (f featureRoutes) Register(s *api.Server) {

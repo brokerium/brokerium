@@ -73,8 +73,13 @@ func TestSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(exts) != 1 || !slices.ContainsFunc(engine.Types(), func(op ops.OpType) bool { return op.Type == "copy-messages" }) {
-		t.Errorf("Setup returned %d extensions and registered %d operation types", len(exts), len(engine.Types()))
+	for _, typ := range []string{"copy-messages", "apply-configuration"} {
+		if !slices.ContainsFunc(engine.Types(), func(op ops.OpType) bool { return op.Type == typ }) {
+			t.Errorf("Setup did not register %s", typ)
+		}
+	}
+	if len(exts) != 2 {
+		t.Errorf("Setup returned %d extensions, want the routes of the message tools and of the configuration", len(exts))
 	}
 	m := edition.CurrentManager()
 	if m == nil {

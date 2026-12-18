@@ -252,6 +252,28 @@ func (e *Engine) clientFor(ctx context.Context, clusterID string, allowNoClient 
 
 // Plan computes a plan and stores it as a planned operation.
 func (e *Engine) Plan(ctx context.Context, clusterID, typ string, params json.RawMessage, user string) (*store.Operation, error) {
+	if len(params) == 0 {
+		params = json.RawMessage("{}")
+	}
+	planned, err := e.Preview(ctx, clusterID, typ, params)
+	if err != nil {
+		return nil, err
+	}
+	doc, _ := json.Marshal(planned.Doc)
+	op := &store.Operation{ClusterID: clusterID, Type: typ, Status: store.OpPlanned, Summary: planned.Doc.Summary,
+		Params: params, Plan: doc, Irreversible: planned.Doc.Irreversible, CreatedBy: user}
+	for _, s := range planned.Steps {
+		args, _ := json.Marshal(s.Args)
+		op.Steps = append(op.Steps, &store.Step{Name: s.Name, Kind: s.Kind, Args: args, AlwaysRun: s.AlwaysRun})
+	}
+	if err := e.Store.CreateOperation(ctx, op); err != nil {
+		return nil, err
+	}
+	return e.Store.GetOperation(ctx, op.ID)
+}
+
+// Preview computes the plan of an operation like Plan, without storing it.
+func (e *Engine) Preview(ctx context.Context, clusterID, typ string, params json.RawMessage) (*Planned, error) {
 	t, ok := e.types[typ]
 	if !ok {
 		return nil, fmt.Errorf("unknown operation type %q", typ)
@@ -291,17 +313,7 @@ func (e *Engine) Plan(ctx context.Context, clusterID, typ string, params json.Ra
 		planned.Doc.Warnings = []string{}
 	}
 	planned.Doc.Irreversible = planned.Doc.Irreversible || t.Irreversible
-	doc, _ := json.Marshal(planned.Doc)
-	op := &store.Operation{ClusterID: clusterID, Type: typ, Status: store.OpPlanned, Summary: planned.Doc.Summary,
-		Params: params, Plan: doc, Irreversible: planned.Doc.Irreversible, CreatedBy: user}
-	for _, s := range planned.Steps {
-		args, _ := json.Marshal(s.Args)
-		op.Steps = append(op.Steps, &store.Step{Name: s.Name, Kind: s.Kind, Args: args, AlwaysRun: s.AlwaysRun})
-	}
-	if err := e.Store.CreateOperation(ctx, op); err != nil {
-		return nil, err
-	}
-	return e.Store.GetOperation(ctx, op.ID)
+	return planned, nil
 }
 
 // Confirm starts a planned operation.

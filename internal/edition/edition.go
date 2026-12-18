@@ -32,9 +32,13 @@ type Feature struct {
 // MessageTools is the id of the message tools feature.
 const MessageTools = "message-tools"
 
+// Configuration is the id of the configuration feature (ADR 0025).
+const Configuration = "configuration"
+
 // Catalog lists the features of Brokerium Enterprise.
 var Catalog = []Feature{
 	{ID: MessageTools, Title: "Message tools", Description: "Delete records and empty topics, search, export and copy messages."},
+	{ID: Configuration, Title: "Configuration", Description: "Kafka configuration with the defaults of every release, planned changes and consumer group tools."},
 }
 
 // Lookup returns the catalog entry of a feature.

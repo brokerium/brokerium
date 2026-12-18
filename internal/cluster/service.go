@@ -171,6 +171,14 @@ func (s *Service) Invalidate(id string) {
 	delete(s.configs, id)
 }
 
+// ForgetBrokerConfigs drops the broker configurations read for a cluster, so that the next refresh
+// reads them again, for example after they changed.
+func (s *Service) ForgetBrokerConfigs(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.configs, id)
+}
+
 // Refresh collects a new snapshot now.
 func (s *Service) Refresh(ctx context.Context, id string) (*View, error) {
 	s.mu.Lock()
