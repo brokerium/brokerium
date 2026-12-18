@@ -73,7 +73,7 @@ func TestSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(exts) != 1 || !slices.ContainsFunc(engine.Types(), func(op ops.OpType) bool { return op.Type == "copy-messages" }) {
+	if len(exts) != 3 || !slices.ContainsFunc(engine.Types(), func(op ops.OpType) bool { return op.Type == "copy-messages" }) {
 		t.Errorf("Setup returned %d extensions and registered %d operation types", len(exts), len(engine.Types()))
 	}
 	m := edition.CurrentManager()

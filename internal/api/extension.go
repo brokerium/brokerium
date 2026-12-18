@@ -14,6 +14,13 @@ import (
 
 // Helpers for extensions in other packages, such as the features of Brokerium Enterprise.
 
+// Route is an HTTP route of an extension and the minimum role of its users.
+type Route struct {
+	Pattern string
+	Role    string
+	Handler http.HandlerFunc
+}
+
 // Capable answers 403 when the cluster of the request lacks the capability; otherwise it returns
 // the Kafka client and the view of the cluster.
 func (s *Server) Capable(w http.ResponseWriter, r *http.Request, capability string) (*kafka.Client, *cluster.View, bool) {
@@ -39,4 +46,9 @@ func RequestTimeout(r *http.Request) (context.Context, context.CancelFunc) {
 // NewMessage converts a record into the form the dashboard shows; long values are cut.
 func NewMessage(rec *kgo.Record) Message {
 	return toMessage(rec)
+}
+
+// GroupMembers returns the number of members of a consumer group, or of a share group.
+func GroupMembers(ctx context.Context, cl *kafka.Client, group string, share bool) (int, error) {
+	return groupMembers(ctx, cl, group, share)
 }
