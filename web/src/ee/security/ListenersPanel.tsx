@@ -2,11 +2,14 @@
 
 import { Alert, Badge, Button, Code, Group, Stack, Table, Text, Title } from '@mantine/core';
 import { IconCertificate, IconDownload, IconRefresh } from '@tabler/icons-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 
+import { useCluster } from '../../api/clusters';
 import { useNodes } from '../../api/nodes';
 import { EnterpriseBadge } from '../../components/badges';
 import { GatedButton } from '../../components/Gated';
+import { usePlanner } from '../../components/operations/plannerContext';
 import { PageLoader, QueryError } from '../../components/QueryState';
 import { notifySuccess } from '../../components/notify';
 import { useFeature } from '../../hooks/useFeature';
@@ -15,6 +18,7 @@ import { withRole } from '../../lib/capabilities';
 import { formatDateTime } from '../../lib/format';
 import { type CertificateStatus, type ClusterSecurityView, caCertificateUrl, useClusterSecurity, useRenewCertificates } from '../api/security';
 import { SECURITY } from '../features';
+import { ChangeListenersModal } from './ChangeListenersModal';
 import { expiryBadge } from './listeners';
 import { ListenersTable } from './ListenersTable';
 
@@ -76,16 +80,42 @@ function SecurityDetails({ clusterId, view }: { clusterId: string; view: Cluster
   const nodeName = (id: string) => nodes.data?.find((n) => n.id === id)?.name ?? id;
   const reg = view.registration;
   const renewable = view.certificates.some((c) => !c.uploaded) || view.ca?.issues === true;
+  const planner = usePlanner();
+  const provider = useCluster(clusterId).data?.cluster.provider;
+  const [editing, setEditing] = useState(false);
+  const transition = ls.transition;
+  const hosts =
+    provider === 'agent'
+      ? (nodes.data ?? []).flatMap((n) => (n.role ? [{ node: n.id, name: n.name, role: n.role, addresses: n.hostFacts?.addresses ?? [] }] : []))
+      : [];
 
   return (
     <Stack gap="lg">
       <Stack gap="xs">
-        <Group gap="xs">
-          <Title order={5}>Listeners</Title>
-          {!view.custom && (
-            <Badge size="sm" variant="light" color="gray">
-              Apache Kafka defaults
-            </Badge>
+        <Group justify="space-between" gap="xs">
+          <Group gap="xs">
+            <Title order={5}>Listeners</Title>
+            {!view.custom && (
+              <Badge size="sm" variant="light" color="gray">
+                Apache Kafka defaults
+              </Badge>
+            )}
+            {transition && (
+              <Badge size="sm" variant="light" color="yellow">
+                change-listeners stopped after phase {transition.phase}
+                {transition.partial ? ', before every node restarted' : ''}
+              </Badge>
+            )}
+          </Group>
+          {(provider === 'docker' || provider === 'agent') && (
+            <GatedButton
+              availability={planner.namedAvailability('change-listeners')}
+              size="xs"
+              variant="light"
+              onClick={() => setEditing(true)}
+            >
+              Change listeners
+            </GatedButton>
           )}
         </Group>
         <ListenersTable listeners={ls} registration={reg.listener} />
@@ -101,12 +131,26 @@ function SecurityDetails({ clusterId, view }: { clusterId: string; view: Cluster
             ; the other nodes bind to all addresses.
           </Text>
         )}
+        {transition?.leaving?.length ? (
+          <Text size="sm">
+            The cluster keeps <Code>{transition.leaving.join(', ')}</Code> until change-listeners removes them; clients outside
+            Brokerium move to the new listeners first.
+          </Text>
+        ) : null}
+        {view.pendingUsers.length > 0 && (
+          <Text size="sm">
+            New passwords of <Code>{view.pendingUsers.join(', ')}</Code> reach the nodes with change-listeners.
+          </Text>
+        )}
         <Text size="sm">
           Brokerium connects on <Code>{reg.listener}</Code> with {reg.protocol}
           {reg.saslMechanism ? ` ${reg.saslMechanism} as ${reg.username ?? 'brokerium-admin'}` : ''}:{' '}
           <Code>{reg.bootstrapServers.join(',') || '—'}</Code>
         </Text>
       </Stack>
+      {editing && (provider === 'docker' || provider === 'agent') && (
+        <ChangeListenersModal clusterId={clusterId} provider={provider} view={view} hosts={hosts} onClose={() => setEditing(false)} />
+      )}
 
       {view.ca ? (
         <Stack gap="xs">

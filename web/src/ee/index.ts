@@ -23,6 +23,7 @@ import { DeleteOffsetsAction } from './group/DeleteOffsetsAction';
 import { ResetOffsetsAction } from './group/ResetOffsetsAction';
 import { ProblemCountsCell } from './problems/ProblemCountsCell';
 import { ListenersPanel } from './security/ListenersPanel';
+import { ChangeListenersPlanView } from './security/ChangeListenersPlanView';
 import { NewClusterListenersPlanView } from './security/NewClusterListenersPlanView';
 import { CopyMessagesAction } from './topic/CopyMessagesAction';
 import { DeleteRecordsAction } from './topic/DeleteRecordsAction';
@@ -97,4 +98,5 @@ export const planViews: PlanView[] = [
   { type: 'apply-configuration', Component: ConfigurationPlanView },
   { type: 'bootstrap-cluster', Component: NewClusterPlanView },
   { type: 'bootstrap-cluster', Component: NewClusterListenersPlanView },
+  { type: 'change-listeners', Component: ChangeListenersPlanView },
 ];

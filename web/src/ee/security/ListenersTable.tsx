@@ -52,6 +52,12 @@ export function ListenersTable({ listeners: ls, registration }: { listeners: Lis
             />
           ))}
           <ListenerRow listener={ls.controller} use="controllers" />
+          {ls.transition?.controller && (
+            <ListenerRow
+              listener={ls.transition.controller}
+              use={ls.transition.phase === 'add' ? 'controllers, until the nodes switch to it' : 'controllers, until it is removed'}
+            />
+          )}
         </Table.Tbody>
       </Table>
     </Table.ScrollContainer>
