@@ -198,6 +198,8 @@ func TestAlignBrokerConfigs(t *testing.T) {
 		"listed twice":       `{"keys": ["log.retention.ms", "log.retention.ms"]}`,
 		"value of no key":    `{"keys": ["log.retention.ms"], "values": {"log.segment.bytes": "1"}}`,
 		"read-only in kfake": `{"keys": ["sasl.enabled.mechanisms"]}`,
+		"cordons":            `{"keys": ["cordoned.log.dirs"]}`,
+		"throttles":          `{"keys": ["leader.replication.throttled.rate"]}`,
 	} {
 		if _, err := planAlignBrokerConfigs(t.Context(), p, json.RawMessage(params)); err == nil {
 			t.Errorf("%s: planned", name)
@@ -209,6 +211,7 @@ func TestPerBrokerKey(t *testing.T) {
 	t.Parallel()
 	for key, want := range map[string]bool{
 		"broker.id": true, "node.id": true, "listeners": true, "advertised.listeners": true, "log.dirs": true, "log.dir": true,
+		"process.roles": true, "metadata.log.dir": true,
 		"broker.rack": true, "listener.security.protocol.map": true, "ssl.keystore.location": true,
 		"listener.name.external.ssl.truststore.location": true, "log.retention.ms": false, "num.io.threads": false,
 		"min.insync.replicas": false,

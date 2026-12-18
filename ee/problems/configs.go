@@ -209,14 +209,23 @@ type AlignParams struct {
 	Values map[string]string `json:"values,omitempty"`
 }
 
-// perBrokerKey reports configs that differ between brokers by design: ids, listeners, log
-// directories, racks and TLS stores.
+// perBrokerKey reports configs that differ between brokers by design: ids, the roles of combined
+// nodes, listeners, log and metadata directories, racks and TLS stores.
 func perBrokerKey(key string) bool {
 	switch key {
-	case "broker.id", "node.id", "listeners", "advertised.listeners", "log.dir", "log.dirs", "broker.rack":
+	case "broker.id", "node.id", "process.roles", "listeners", "advertised.listeners", "log.dir", "log.dirs",
+		"metadata.log.dir", "broker.rack":
 		return true
 	}
 	return strings.HasPrefix(key, "listener.") || strings.Contains(key, "ssl.keystore.") || strings.Contains(key, "ssl.truststore.")
+}
+
+// operationKeys are the configs that operations set on single brokers while they run: cordons
+// and replication throttles.
+var operationKeys = map[string]bool{
+	kafka.CordonedLogDirs:      true,
+	kafka.LeaderThrottleRate:   true,
+	kafka.FollowerThrottleRate: true,
 }
 
 // brokerConfig is a config of a broker resource as DescribeConfigs reports it.
@@ -365,6 +374,8 @@ func planAlignBrokerConfigs(ctx context.Context, p *ops.Planner, raw json.RawMes
 			return nil, fmt.Errorf("%s is listed twice", k)
 		case perBrokerKey(k):
 			return nil, fmt.Errorf("%s differs between brokers by design and has no cluster-wide value", k)
+		case operationKeys[k]:
+			return nil, fmt.Errorf("%s is set on single brokers by cordons and reassignments; a cluster-wide value would apply to every broker", k)
 		}
 	}
 	for k := range params.Values {

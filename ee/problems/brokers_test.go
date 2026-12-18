@@ -118,7 +118,7 @@ func TestBrokerVersions(t *testing.T) {
 	if len(fs) != 1 || fs[0].Code != "broker-versions-differ" || fs[0].Severity != SeverityWarning {
 		t.Fatalf("findings %v, want broker-versions-differ instead of the health issue", codesOf(fs))
 	}
-	want := []Evidence{{"Kafka 3.5", "broker(s) 102 and 103"}, {"Kafka 3.9", "broker(s) 101"}}
+	want := []Evidence{{"Kafka 3.5", "brokers 102 and 103"}, {"Kafka 3.9", "broker 101"}}
 	if !reflect.DeepEqual(fs[0].Evidence, want) || !strings.Contains(fs[0].Explanation, "3.5 on 102 and 103, 3.9 on 101") {
 		t.Errorf("finding %+v", fs[0])
 	}
@@ -200,6 +200,11 @@ func TestInterBrokerProtocolBehind(t *testing.T) {
 	}
 }
 
+// hidden is an entry of server.properties that the broker shows without its value.
+func hidden(name string) kafka.ConfigEntry {
+	return kafka.ConfigEntry{Name: name, Source: "STATIC_BROKER_CONFIG", Sensitive: true}
+}
+
 func TestListenerRules(t *testing.T) {
 	t.Parallel()
 	plaintext := []kafka.ConfigEntry{static("listeners", "INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:19101"),
@@ -209,51 +214,76 @@ func TestListenerRules(t *testing.T) {
 		return append(append([]kafka.ConfigEntry{}, base...), more...)
 	}
 	acl := []kafka.ConfigEntry{static("authorizer.class.name", "org.apache.kafka.metadata.authorizer.StandardAuthorizer"),
-		static("allow.everyone.if.no.acl.found", "false")}
-	open := []kafka.ConfigEntry{static("authorizer.class.name", "kafka.security.authorizer.AclAuthorizer"),
+		hidden("allow.everyone.if.no.acl.found"), hidden("super.users")}
+	shown := []kafka.ConfigEntry{static("authorizer.class.name", "kafka.security.authorizer.AclAuthorizer"),
 		static("allow.everyone.if.no.acl.found", "true")}
 	sasl := []kafka.ConfigEntry{static("listeners", "SASL://0.0.0.0:9094,REPLICATION://0.0.0.0:9095"),
 		static("listener.security.protocol.map", "SASL:SASL_PLAINTEXT,REPLICATION:SSL,SECURED:SASL_SSL")}
 	tests := []struct {
-		name    string
-		mode    string
-		configs []kafka.ConfigEntry
-		codes   []string
-		text    string
+		name string
+		mode string
+		// protocol is the security protocol of the connection of Brokerium.
+		protocol string
+		configs  []kafka.ConfigEntry
+		codes    []string
+		reason   string
 	}{
-		{"PLAINTEXT without an authorizer", kafka.ModeKRaft, plaintext, []string{"listener-plaintext-open"}, "no authorizer"},
-		{"PLAINTEXT with everything allowed without ACLs", kafka.ModeZooKeeper, with(plaintext, open...),
-			[]string{"listener-plaintext-open"}, "allow.everyone.if.no.acl.found=true"},
-		{"PLAINTEXT behind ACLs", kafka.ModeKRaft, with(plaintext, acl...), []string{}, ""},
-		{"a listener named after its protocol", kafka.ModeZooKeeper, []kafka.ConfigEntry{static("listeners", "PLAINTEXT://:9092")},
-			[]string{"listener-plaintext-open"}, "PLAINTEXT"},
-		{"only the controller listener is PLAINTEXT", kafka.ModeKRaft, []kafka.ConfigEntry{
+		{"PLAINTEXT without an authorizer", kafka.ModeKRaft, kafka.ProtocolSASLSSL, plaintext,
+			[]string{"listener-plaintext-open"}, openNoAuthorizer},
+		{"PLAINTEXT while the broker shows allow.everyone.if.no.acl.found=true", kafka.ModeZooKeeper, kafka.ProtocolSASLSSL,
+			with(plaintext, shown...), []string{"listener-plaintext-open"}, openAllowEveryone},
+		{"PLAINTEXT with an authorizer while Brokerium authenticates", kafka.ModeKRaft, kafka.ProtocolSASLSSL,
+			with(plaintext, acl...), []string{}, ""},
+		{"PLAINTEXT with an authorizer that lets Brokerium in without authentication", kafka.ModeZooKeeper,
+			kafka.ProtocolPlaintext, with(plaintext, acl...), []string{"listener-plaintext-open"}, openAnonymous},
+		{"the default protocol of Brokerium is PLAINTEXT", kafka.ModeKRaft, "", with(plaintext, acl...),
+			[]string{"listener-plaintext-open"}, openAnonymous},
+		{"a listener named after its protocol", kafka.ModeZooKeeper, kafka.ProtocolSASLSSL,
+			[]kafka.ConfigEntry{static("listeners", "PLAINTEXT://:9092")}, []string{"listener-plaintext-open"}, openNoAuthorizer},
+		{"only the controller listener is PLAINTEXT", kafka.ModeKRaft, kafka.ProtocolPlaintext, []kafka.ConfigEntry{
 			static("listeners", "CONTROLLER://:9093,SECURE://:9094"), static("controller.listener.names", "CONTROLLER"),
 			static("listener.security.protocol.map", "CONTROLLER:PLAINTEXT,SECURE:SSL")}, []string{}, ""},
-		{"SASL PLAIN without TLS", kafka.ModeKRaft, with(sasl, with(acl, static("sasl.enabled.mechanisms", "SCRAM-SHA-512,PLAIN"))...),
+		{"SASL PLAIN without TLS", kafka.ModeKRaft, kafka.ProtocolSASLSSL,
+			with(sasl, with(acl, static("sasl.enabled.mechanisms", "SCRAM-SHA-512,PLAIN"))...),
 			[]string{"listener-sasl-plain-cleartext"}, "SASL"},
-		{"SCRAM without TLS", kafka.ModeKRaft, with(sasl, with(acl, static("sasl.enabled.mechanisms", "SCRAM-SHA-512"))...),
+		{"SCRAM without TLS", kafka.ModeKRaft, kafka.ProtocolSASLSSL,
+			with(sasl, with(acl, static("sasl.enabled.mechanisms", "SCRAM-SHA-512"))...), []string{}, ""},
+		{"PLAIN on the listener only", kafka.ModeZooKeeper, kafka.ProtocolSASLPlaintext, with(sasl, with(acl,
+			static("sasl.enabled.mechanisms", "SCRAM-SHA-512"), static("listener.name.sasl.sasl.enabled.mechanisms", "plain"))...),
+			[]string{"listener-sasl-plain-cleartext"}, "SASL"},
+		{"PLAIN with TLS", kafka.ModeKRaft, kafka.ProtocolSASLSSL, with([]kafka.ConfigEntry{static("listeners", "SECURED://:9096"),
+			static("listener.security.protocol.map", "SECURED:SASL_SSL"), static("sasl.enabled.mechanisms", "PLAIN")}, acl...),
 			[]string{}, ""},
-		{"PLAIN on the listener only", kafka.ModeZooKeeper, with(sasl, with(acl, static("sasl.enabled.mechanisms", "SCRAM-SHA-512"),
-			static("listener.name.sasl.sasl.enabled.mechanisms", "plain"))...), []string{"listener-sasl-plain-cleartext"}, "SASL"},
-		{"PLAIN with TLS", kafka.ModeKRaft, []kafka.ConfigEntry{static("listeners", "SECURED://:9096"),
-			static("listener.security.protocol.map", "SECURED:SASL_SSL"), static("sasl.enabled.mechanisms", "PLAIN"),
-			acl[0], acl[1]}, []string{}, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			v := view(brokers(3))
-			v.Snapshot.Mode = tc.mode
+			v.Snapshot.Mode, v.Cluster.Security.Protocol = tc.mode, tc.protocol
 			fs := findingsWith(v, configsOf(threeBrokers, tc.configs, nil))
 			if got := codesOf(fs); !reflect.DeepEqual(got, tc.codes) {
 				t.Fatalf("findings %v, want %v", got, tc.codes)
 			}
-			if len(fs) == 1 && (!strings.Contains(fs[0].Explanation+fs[0].Evidence[0].Value, tc.text) ||
-				fs[0].Severity != SeverityWarning || len(fs[0].Evidence) != 3) {
+			if len(fs) == 1 && (!strings.HasSuffix(fs[0].Evidence[0].Value, tc.reason) || fs[0].Severity != SeverityWarning ||
+				len(fs[0].Evidence) != 3 || fs[0].Object.Kind != ObjectCluster) {
 				t.Errorf("finding %+v", fs[0])
 			}
 		})
+	}
+
+	v := view(brokers(3))
+	v.Cluster.Security.Protocol = kafka.ProtocolSASLSSL
+	fs := findingsWith(v, configsOf(threeBrokers, with(plaintext, shown...),
+		map[int32][]kafka.ConfigEntry{101: {static("authorizer.class.name", "")}}))
+	if got := codesOf(fs); !reflect.DeepEqual(got, []string{"broker-configs-differ", "listener-plaintext-open"}) {
+		t.Fatalf("brokers with and without an authorizer: findings %v", got)
+	}
+	open := fs[1]
+	want := []Evidence{{"broker 101", "INTERNAL, EXTERNAL; " + openNoAuthorizer}, {"broker 102", "INTERNAL, EXTERNAL; " + openAllowEveryone},
+		{"broker 103", "INTERNAL, EXTERNAL; " + openAllowEveryone}}
+	if !reflect.DeepEqual(open.Evidence, want) || !strings.Contains(open.Explanation, "without an authorizer") ||
+		!strings.Contains(open.Explanation, "that no ACL covers") || !strings.HasPrefix(open.Explanation, "Brokers 101, 102 and 103 ") {
+		t.Errorf("brokers with and without an authorizer: %+v", open)
 	}
 }
 
@@ -301,10 +331,15 @@ func TestBrokerRulesOnZooKeeperClusters(t *testing.T) {
 	}
 	configs := configsOf(threeBrokers, []kafka.ConfigEntry{static("listeners", "INTERNAL://:9092"),
 		static("listener.security.protocol.map", "INTERNAL:PLAINTEXT"), static("zookeeper.connect", "zk:2181"),
-		static("authorizer.class.name", "kafka.security.authorizer.AclAuthorizer"), static("allow.everyone.if.no.acl.found", "true"),
+		static("authorizer.class.name", "kafka.security.authorizer.AclAuthorizer"), hidden("allow.everyone.if.no.acl.found"),
+		hidden("super.users"), static("inter.broker.protocol.version", "3.5-IV2"),
 		static("offsets.topic.replication.factor", "3"), static("transaction.state.log.replication.factor", "3"),
 		static("transaction.state.log.min.isr", "2")}, nil)
-	if got := codesOf(findingsWith(v, configs)); !reflect.DeepEqual(got, []string{"listener-plaintext-open"}) {
-		t.Errorf("findings %v", got)
+	fs := findingsWith(v, configs)
+	if got := codesOf(fs); !reflect.DeepEqual(got, []string{"listener-plaintext-open"}) {
+		t.Fatalf("findings %v", got)
+	}
+	if !strings.HasSuffix(fs[0].Evidence[0].Value, openAnonymous) {
+		t.Errorf("evidence %+v", fs[0].Evidence)
 	}
 }

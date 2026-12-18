@@ -14,25 +14,15 @@ import (
 
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/kafka"
+	"github.com/brokerium/brokerium/internal/store"
 )
 
 // The rules of this file read the configurations of the brokers, which the cluster service
 // reads every five minutes, and the versions and modes of the brokers. They work on KRaft and
 // on ZooKeeper-based clusters.
 
-// Sources of the configuration entries of brokers.
+// sourceDefault is the source of a config entry that is not set anywhere.
 const sourceDefault = "DEFAULT_CONFIG"
-
-// diffExempt are configs that differ between brokers on purpose or while operations run, besides
-// the per-broker keys: the roles of combined nodes, the metadata log directory, cordons and
-// replication throttles.
-var diffExempt = map[string]bool{
-	"process.roles":            true,
-	"metadata.log.dir":         true,
-	kafka.CordonedLogDirs:      true,
-	kafka.LeaderThrottleRate:   true,
-	kafka.FollowerThrottleRate: true,
-}
 
 // internalSettings are the broker settings with which Kafka creates its internal topics and the
 // least value each needs on clusters with at least targetReplicas brokers.
@@ -111,7 +101,7 @@ func brokerConfigsDiffer(in *Input, add func(Finding)) {
 	var evidence []Evidence
 	var keys, dynamic []string
 	for _, name := range slices.Sorted(maps.Keys(names)) {
-		if perBrokerKey(name) || diffExempt[name] {
+		if perBrokerKey(name) || operationKeys[name] {
 			continue
 		}
 		values := map[string][]int32{}
@@ -181,9 +171,9 @@ func brokerVersionsDiffer(in *Input, add func(Finding)) {
 	evidence := make([]Evidence, 0, len(versions))
 	parts := make([]string, 0, len(versions))
 	for _, v := range versions {
-		ids := andList(slices.Sorted(slices.Values(byVersion[v])))
-		evidence = append(evidence, Evidence{"Kafka " + v, "broker(s) " + ids})
-		parts = append(parts, fmt.Sprintf("%s on %s", v, ids))
+		ids := slices.Sorted(slices.Values(byVersion[v]))
+		evidence = append(evidence, Evidence{"Kafka " + v, brokerList(ids)})
+		parts = append(parts, fmt.Sprintf("%s on %s", v, andList(ids)))
 	}
 	add(Finding{Code: "broker-versions-differ", Severity: SeverityWarning, Object: clusterObject(in),
 		Title: "Brokers on different Kafka versions",
@@ -263,9 +253,9 @@ func interBrokerProtocolBehind(in *Input, add func(Finding)) {
 	}
 	add(Finding{Code: "inter-broker-protocol-behind", Severity: SeverityInfo, Object: clusterObject(in),
 		Title: "inter.broker.protocol.version behind the brokers",
-		Explanation: fmt.Sprintf("The inter.broker.protocol.version of %s is older than the Kafka release they run. The "+
+		Explanation: fmt.Sprintf("The inter.broker.protocol.version of %s is older than the Kafka release %s. The "+
 			"brokers keep the older protocol between them, so the features of the newer release stay off, and a "+
-			"migration to KRaft needs a current protocol version.", brokerList(ids)),
+			"migration to KRaft needs a current protocol version.", brokerList(ids), plural(len(ids), "it runs", "they run")),
 		Evidence: evidence,
 		Recommendation: "When every broker runs the new release and the cluster works as expected, set " +
 			"inter.broker.protocol.version to that release in server.properties and restart the brokers one at a time."})
@@ -317,17 +307,50 @@ func clientListeners(c map[string]kafka.ConfigEntry) []listener {
 	return out
 }
 
+// Why the authorizer of a broker lets unauthenticated clients in.
+const (
+	openNoAuthorizer  = "no authorizer"
+	openAllowEveryone = "allow.everyone.if.no.acl.found=true"
+	openAnonymous     = "Brokerium is authorized without authentication"
+)
+
+// anonymousAccess reports whether Brokerium connects to the cluster without authentication, as
+// User:ANONYMOUS like every client of a PLAINTEXT listener. Reading the broker configurations
+// needs DESCRIBE_CONFIGS on the cluster, so brokers whose configurations Brokerium read this way
+// authorize unauthenticated clients.
+func anonymousAccess(c *store.Cluster) bool {
+	return c != nil && (c.Security.Protocol == "" || strings.EqualFold(c.Security.Protocol, kafka.ProtocolPlaintext))
+}
+
+// openAccess returns why the authorizer of a broker lets unauthenticated clients in, or "".
+// Kafka shows allow.everyone.if.no.acl.found and super.users as sensitive, without their values,
+// so a value of the first counts only where a broker shows it.
+func openAccess(c map[string]kafka.ConfigEntry, anonymous bool) string {
+	allow := c["allow.everyone.if.no.acl.found"]
+	switch {
+	case c["authorizer.class.name"].Value == "":
+		return openNoAuthorizer
+	case !allow.Sensitive && strings.EqualFold(allow.Value, "true"):
+		return openAllowEveryone
+	case anonymous:
+		return openAnonymous
+	}
+	return ""
+}
+
 // plaintextOpen finds PLAINTEXT listeners on brokers that let unauthenticated clients in: no
-// authorizer, or one that allows everything that has no ACL.
+// authorizer, one that allows everything that has no ACL, or one that authorizes Brokerium while
+// it connects without authentication.
 func plaintextOpen(in *Input, add func(Finding)) {
 	cfg := brokerSettings(in)
+	anonymous := anonymousAccess(in.View.Cluster)
 	var ids []int32
 	var evidence []Evidence
-	noAuthorizer := false
+	reasons := map[string]bool{}
 	for _, id := range cfg.ids() {
 		c := cfg[id]
-		authorizer := c["authorizer.class.name"].Value
-		if authorizer != "" && !strings.EqualFold(c["allow.everyone.if.no.acl.found"].Value, "true") {
+		reason := openAccess(c, anonymous)
+		if reason == "" {
 			continue
 		}
 		var names []string
@@ -340,29 +363,35 @@ func plaintextOpen(in *Input, add func(Finding)) {
 			continue
 		}
 		ids = append(ids, id)
-		access := "allow.everyone.if.no.acl.found=true"
-		if authorizer == "" {
-			access, noAuthorizer = "no authorizer", true
-		}
-		evidence = append(evidence, Evidence{fmt.Sprintf("broker %d", id), strings.Join(names, ", ") + "; " + access})
+		reasons[reason] = true
+		evidence = append(evidence, Evidence{fmt.Sprintf("broker %d", id), strings.Join(names, ", ") + "; " + reason})
 	}
 	if len(ids) == 0 {
 		return
 	}
-	risk := "the authorizer allows every request for topics, groups and the cluster without ACLs " +
-		"(allow.everyone.if.no.acl.found=true), so anyone who reaches these ports can use everything that no ACL protects"
-	if noAuthorizer {
-		risk = "no authorizer checks the requests, so anyone who reaches these ports can read, write and delete every " +
-			"topic and change the cluster"
+	var risks []string
+	if reasons[openNoAuthorizer] {
+		risks = append(risks, "without an authorizer nothing checks their requests, so anyone who reaches these ports "+
+			"can read, write and delete every topic and change the cluster")
+	}
+	if reasons[openAllowEveryone] {
+		risks = append(risks, "the authorizer allows every request that no ACL covers (allow.everyone.if.no.acl.found=true), "+
+			"so anyone who reaches these ports can use every topic, group and cluster action that no ACL protects")
+	}
+	if reasons[openAnonymous] {
+		risks = append(risks, "Brokerium connects without authentication, as User:ANONYMOUS like these clients, and the "+
+			"authorizer lets it read the broker configurations, so unauthenticated clients have at least that access, "+
+			"through allow.everyone.if.no.acl.found=true, super.users or ACLs of User:ANONYMOUS (Kafka does not show the "+
+			"values of the first two)")
 	}
 	add(Finding{Code: "listener-plaintext-open", Severity: SeverityWarning, Object: clusterObject(in),
 		Title: "Unauthenticated listeners without access control",
-		Explanation: fmt.Sprintf("%s accept unauthenticated PLAINTEXT connections, and %s.",
-			capitalize(brokerList(ids)), risk),
+		Explanation: fmt.Sprintf("%s %s unauthenticated PLAINTEXT connections: %s.",
+			capitalize(brokerList(ids)), plural(len(ids), "accepts", "accept"), strings.Join(risks, "; ")),
 		Evidence: evidence,
 		Recommendation: "Require authentication on the listeners that clients reach (SASL_SSL, or SSL with client " +
-			"certificates), or keep PLAINTEXT listeners on a private network; set allow.everyone.if.no.acl.found=false " +
-			"and grant access with ACLs."})
+			"certificates), or keep PLAINTEXT listeners on a private network; set allow.everyone.if.no.acl.found=false, " +
+			"keep User:ANONYMOUS out of super.users and grant access with ACLs, and connect Brokerium with its own credentials."})
 }
 
 // saslPlainCleartext finds SASL_PLAINTEXT listeners that accept the PLAIN mechanism, which sends
@@ -396,8 +425,9 @@ func saslPlainCleartext(in *Input, add func(Finding)) {
 	}
 	add(Finding{Code: "listener-sasl-plain-cleartext", Severity: SeverityWarning, Object: clusterObject(in),
 		Title: "SASL PLAIN without TLS",
-		Explanation: fmt.Sprintf("%s accept the SASL mechanism PLAIN on SASL_PLAINTEXT listeners: clients send their "+
-			"passwords in clear text, and anyone on the network path can read them.", capitalize(brokerList(ids))),
+		Explanation: fmt.Sprintf("%s %s the SASL mechanism PLAIN on SASL_PLAINTEXT listeners: clients send their "+
+			"passwords in clear text, and anyone on the network path can read them.", capitalize(brokerList(ids)),
+			plural(len(ids), "accepts", "accept")),
 		Evidence: evidence,
 		Recommendation: "Offer PLAIN only on SASL_SSL listeners, or use SCRAM, which does not send the password; then " +
 			"remove PLAIN from sasl.enabled.mechanisms of the SASL_PLAINTEXT listeners."})

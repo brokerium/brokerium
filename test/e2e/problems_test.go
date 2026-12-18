@@ -72,6 +72,16 @@ func (r problemReport) find(code, object string) (problem, bool) {
 	return problem{}, false
 }
 
+// absent reports every problem of the report with one of the codes.
+func (r problemReport) absent(t *testing.T, cluster string, codes ...string) {
+	t.Helper()
+	for _, code := range codes {
+		if p, found := r.find(code, ""); found {
+			t.Errorf("%s on %s: %+v", code, cluster, p)
+		}
+	}
+}
+
 // waitProblem waits until a problem appears or, with present false, goes away.
 func (c *client) waitProblem(clusterID, code, object string, present bool) problem {
 	c.t.Helper()
@@ -89,10 +99,11 @@ func (c *client) waitProblem(clusterID, code, object string, present bool) probl
 }
 
 // TestEnterpriseProblems covers the problems of Brokerium Enterprise on the lab cluster alpha:
-// the server refuses them without a license; a topic with one replica and min.insync.replicas 2
-// is a critical finding that can be acknowledged and muted, and its fix, change-replication-factor,
-// resolves it; alter-topic-configs changes min.insync.replicas. Run it against a server built with
-// -tags enterprise,licensetest:
+// the server refuses them without a license; the rules that read the broker configurations find
+// the unauthenticated PLAINTEXT listeners of the lab and nothing else; a topic with one replica
+// and min.insync.replicas 2 is a critical finding that can be acknowledged and muted, and its fix,
+// change-replication-factor, resolves it; alter-topic-configs changes min.insync.replicas. Run it
+// against a server built with -tags enterprise,licensetest:
 //
 //	go test -tags e2e,enterprise -run TestEnterpriseProblems ./test/e2e
 func TestEnterpriseProblems(t *testing.T) {
@@ -116,6 +127,12 @@ func TestEnterpriseProblems(t *testing.T) {
 		t.Fatalf("adding a key of the test key: %d %s; is the server built with -tags enterprise,licensetest?", status, raw)
 	}
 	t.Cleanup(func() { c.do("DELETE", "/api/v1/license", nil, nil) })
+
+	if p := c.waitProblem(alpha, "listener-plaintext-open", "", true); p.Severity != "warning" || p.Object.Kind != "cluster" {
+		t.Errorf("finding %+v", p)
+	}
+	c.problems(alpha, true).absent(t, "alpha", "broker-configs-differ", "broker-versions-differ", "metadata-version-behind",
+		"inter-broker-protocol-behind", "internal-topic-settings", "listener-sasl-plain-cleartext")
 
 	c.must(http.StatusCreated, "POST", base+"/topics", map[string]any{"name": topic, "partitions": 3, "replicationFactor": 1,
 		"configs": map[string]string{"min.insync.replicas": "2"}}, nil)
@@ -201,10 +218,10 @@ func TestEnterpriseProblems(t *testing.T) {
 
 // TestEnterpriseZooKeeperProblems checks the problems of the ZooKeeper-based lab clusters delta
 // (Kafka 3.5) and epsilon (Kafka 3.9): the rules that read the broker configurations find the
-// unauthenticated PLAINTEXT listeners of the lab, the rules for KRaft and for unfinished upgrades
-// stay quiet, and on delta change-replication-factor fixes a topic with one replica and
-// min.insync.replicas 2. Clusters whose brokers do not answer are skipped. Run it against a server
-// built with -tags enterprise,licensetest:
+// unauthenticated PLAINTEXT listeners of the lab and no differing configs, the rules for KRaft and
+// for unfinished upgrades stay quiet, and on delta change-replication-factor fixes a topic with one
+// replica and min.insync.replicas 2. Clusters whose brokers do not answer are skipped. Run it
+// against a server built with -tags enterprise,licensetest:
 //
 //	go test -tags e2e,enterprise -run TestEnterpriseZooKeeperProblems ./test/e2e
 func TestEnterpriseZooKeeperProblems(t *testing.T) {
@@ -224,32 +241,30 @@ func TestEnterpriseZooKeeperProblems(t *testing.T) {
 				t.Skipf("the lab cluster %s is not running (%v); start it with deploy/lab/lab.sh up %s", tc.name, err, tc.name)
 			}
 			_ = conn.Close()
-			c := newClient(t)
-			id := c.registered(tc.name, tc.bootstrap)
-			if p := c.waitProblem(id, "listener-plaintext-open", "", true); p.Severity != "warning" || p.Object.Kind != "cluster" {
-				t.Errorf("finding %+v", p)
-			}
-			rep := c.problems(id, true)
-			for _, code := range []string{"metadata-version-behind", "inter-broker-protocol-behind", "internal-topic-settings",
-				"broker-versions-differ", "listener-sasl-plain-cleartext", "health-quorum_unknown"} {
-				if p, found := rep.find(code, ""); found {
-					t.Errorf("%s on %s: %+v", code, tc.name, p)
-				}
-			}
-			if !tc.fix {
-				return
-			}
-			base := "/api/v1/clusters/" + id
-			topic := uniqueName("e2e-zk-problems-")
-			c.must(http.StatusCreated, "POST", base+"/topics", map[string]any{"name": topic, "partitions": 3, "replicationFactor": 1,
-				"configs": map[string]string{"min.insync.replicas": "2"}}, nil)
-			t.Cleanup(func() { c.do("DELETE", base+"/topics/"+topic+"?confirm="+topic, nil, nil) })
-			p := c.waitProblem(id, "topic-rf-below-min-isr", topic, true)
-			if len(p.Fixes) == 0 || p.Fixes[0].Operation != "change-replication-factor" {
-				t.Fatalf("finding %+v", p)
-			}
-			c.run(id, tc.name, p.Fixes[0].Operation, p.Fixes[0].Params, 5*time.Minute)
-			c.waitProblem(id, "topic-rf-below-min-isr", topic, false)
+			zookeeperProblems(t, newClient(t), tc.name, tc.bootstrap, tc.fix)
 		})
 	}
+}
+
+func zookeeperProblems(t *testing.T, c *client, name, bootstrap string, fix bool) {
+	id := c.registered(name, bootstrap)
+	if p := c.waitProblem(id, "listener-plaintext-open", "", true); p.Severity != "warning" || p.Object.Kind != "cluster" {
+		t.Errorf("finding %+v", p)
+	}
+	c.problems(id, true).absent(t, name, "broker-configs-differ", "broker-versions-differ", "metadata-version-behind",
+		"inter-broker-protocol-behind", "internal-topic-settings", "listener-sasl-plain-cleartext", "health-quorum_unknown")
+	if !fix {
+		return
+	}
+	base := "/api/v1/clusters/" + id
+	topic := uniqueName("e2e-zk-problems-")
+	c.must(http.StatusCreated, "POST", base+"/topics", map[string]any{"name": topic, "partitions": 3, "replicationFactor": 1,
+		"configs": map[string]string{"min.insync.replicas": "2"}}, nil)
+	t.Cleanup(func() { c.do("DELETE", base+"/topics/"+topic+"?confirm="+topic, nil, nil) })
+	p := c.waitProblem(id, "topic-rf-below-min-isr", topic, true)
+	if len(p.Fixes) == 0 || p.Fixes[0].Operation != "change-replication-factor" {
+		t.Fatalf("finding %+v", p)
+	}
+	c.run(id, name, p.Fixes[0].Operation, p.Fixes[0].Params, 5*time.Minute)
+	c.waitProblem(id, "topic-rf-below-min-isr", topic, false)
 }

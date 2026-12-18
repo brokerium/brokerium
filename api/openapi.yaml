@@ -2706,9 +2706,10 @@ components:
           required: [keys]
           description: >-
             Brokerium Enterprise, feature `problems`. Sets one cluster-wide value of dynamic broker
-            configs and removes the values of single brokers. Refuses read-only and sensitive keys
-            and keys that differ between brokers by design (ids, listeners, log directories, racks,
-            TLS stores); the plan validates the change with the brokers first.
+            configs and removes the values of single brokers. Refuses read-only and sensitive keys,
+            keys that differ between brokers by design (ids, roles, listeners, log and metadata
+            directories, racks, TLS stores) and the cordons and replication throttles of operations;
+            the plan validates the change with the brokers first.
           properties:
             keys: { type: array, items: { type: string } }
             values:

@@ -52,10 +52,16 @@ authentication. Operators find these by reading configurations by hand, cluster 
     once every broker runs one release) or an inter.broker.protocol.version behind the software
     (ZooKeeper);
   - PLAINTEXT listeners other than controller listeners without an authorizer or while it allows
-    everyone without ACLs; SASL PLAIN without TLS;
+    everyone without ACLs. Kafka shows allow.everyone.if.no.acl.found and super.users without their
+    values, so an authorizer that admits Brokerium while it connects without credentials, as
+    User:ANONYMOUS like every client of these listeners, counts as one that allows everyone;
+  - SASL PLAIN without TLS;
   - agents not seen for more than a day;
   - the current health issues, so the tab lists everything in one place, except `mixed_versions`,
     which the version rule explains.
+
+  The codes, severities and thresholds of the rules are in the
+  [guide](../guide/problems.md#rules).
 - **Fixes.** A fix names an operation and its parameters. The dashboard opens the parameters
   filled in, still editable, and then the plan preview; the usual confirmation, steps, health
   gates and audit apply. The health gates of `change-replication-factor` do not count the
@@ -66,7 +72,8 @@ authentication. Operators find these by reading configurations by hand, cluster 
   - `alter-topic-configs` (new): a planned change of topic configurations such as
     min.insync.replicas;
   - `align-broker-configs` (new): one cluster-wide value instead of differing per-broker values
-    of dynamic keys;
+    of dynamic keys, except the keys that differ by design and the cordons and throttles of
+    operations;
   - `rebalance` and `finalize-upgrade`.
 - **API.** `GET /api/v1/clusters/{id}/problems`, `POST .../problems/{fingerprint}/acknowledge`
   and `DELETE .../problems/{fingerprint}/acknowledge`, `POST .../problems/{fingerprint}/mute` with
@@ -77,7 +84,8 @@ authentication. Operators find these by reading configurations by hand, cluster 
   `web/src/ee`.
 - **Metrics.** `brokerium_cluster_problems{cluster,code,severity}` on `GET /metrics`
   ([ADR 0024](0024-monitoring-through-prometheus.md)) counts the findings that are not muted,
-  from the latest evaluations and without calls to Kafka, while the license covers problems.
+  from the latest evaluations and without calls to Kafka, while the license covers problems; the
+  problems package adds it through the exposition registry of the endpoint.
 
 ## Consequences
 

@@ -348,9 +348,9 @@ func replicaSkew(in *Input, add func(Finding)) {
 	}
 	add(Finding{Code: "replica-skew", Severity: SeverityInfo, Object: clusterObject(in),
 		Title: "Replicas spread unevenly",
-		Explanation: fmt.Sprintf("Brokers hold %.0f replicas on average, but %s hold more than %.1f times as many. Brokers "+
+		Explanation: fmt.Sprintf("Brokers hold %.0f replicas on average, but %s %s more than %.1f times as many. Brokers "+
 			"with more replicas serve more requests and leave more partitions under-replicated when they fail.",
-			mean, brokerList(idsOf(skewed)), replicaSkewRatio),
+			mean, brokerList(idsOf(skewed)), plural(len(skewed), "holds", "hold"), replicaSkewRatio),
 		Evidence:       evidence,
 		Recommendation: "Rebalance the cluster.",
 		Fixes:          rebalance(in.View.Capabilities)})
@@ -381,8 +381,9 @@ func dataSkew(in *Input, add func(Finding)) {
 	}
 	add(Finding{Code: "data-skew", Severity: SeverityWarning, Object: clusterObject(in),
 		Title: "Data spread unevenly",
-		Explanation: fmt.Sprintf("Brokers hold %s of data on average, but %s hold more than %.1f times as much. Their disks "+
-			"fill first, and replacing them copies more data.", ops.HumanBytes(int64(mean)), brokerList(idsOf(skewed)), dataSkewRatio),
+		Explanation: fmt.Sprintf("Brokers hold %s of data on average, but %s %s more than %.1f times as much. Their disks "+
+			"fill first, and replacing them copies more data.", ops.HumanBytes(int64(mean)), brokerList(idsOf(skewed)),
+			plural(len(skewed), "holds", "hold"), dataSkewRatio),
 		Evidence:       evidence,
 		Recommendation: "Rebalance the cluster.",
 		Fixes:          rebalance(in.View.Capabilities)})
@@ -394,10 +395,15 @@ func clusterObject(in *Input) Object {
 
 // brokerList names brokers: "broker 101" or "brokers 101, 102 and 103".
 func brokerList(ids []int32) string {
-	if len(ids) == 1 {
-		return "broker " + andList(ids)
+	return plural(len(ids), "broker ", "brokers ") + andList(ids)
+}
+
+// plural picks the form of a word for n things.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
 	}
-	return "brokers " + andList(ids)
+	return many
 }
 
 func idsOf(brokers []kafka.Broker) []int32 {

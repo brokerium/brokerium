@@ -2,9 +2,10 @@
 
 Health shows what is broken now. **Problems** also show the settings and the placement that break
 later or hide a risk: topics whose replication factor cannot satisfy `min.insync.replicas`,
-internal topics with too few replicas, brokers without data, agents that stopped reporting. Each
-problem explains the risk, names the values behind it and, where Brokerium can fix it, offers an
-operation with its parameters filled in ([ADR 0023](../adr/0023-problems.md)).
+internal topics with too few replicas, brokers without data, brokers whose settings or releases
+differ, listeners that let unauthenticated clients in, agents that stopped reporting. Each problem
+explains the risk, names the values behind it and, where Brokerium can fix it, offers an operation
+with its parameters filled in ([ADR 0023](../adr/0023-problems.md)).
 
 Problems are a feature of [Brokerium Enterprise](enterprise.md) (feature id `problems`). The
 cluster page has a **Problems** tab, and the overview has a **Problems** column with the number of
@@ -14,8 +15,9 @@ critical, warning and info problems of every cluster.
 
 Brokerium evaluates the rules after every snapshot of a cluster: every 15 seconds by default
 (`BROKERIUM_SNAPSHOT_INTERVAL`), when someone opens or refreshes the cluster and while operations
-run. The rules read the snapshot, the health of the cluster and the agent nodes assigned to it;
-apart from `agent-not-seen` they work without agents.
+run. The rules read the snapshot with the release and the mode of every broker, the health of the
+cluster, the configurations of the brokers and the agent nodes assigned to the cluster; apart from
+`agent-not-seen` they work without agents, on KRaft and on ZooKeeper-based clusters.
 
 The problems themselves are not stored. The database keeps a state for each problem: when it was
 first and last seen, who acknowledged it and until when it is muted. A problem is identified by its
@@ -48,7 +50,7 @@ Severities:
 | `broker-versions-differ` | warning | Brokers on different Kafka releases, outside a rolling upgrade a combination that is rarely tested. | None: finish the rolling upgrade. |
 | `metadata-version-behind` | info | A KRaft cluster whose `metadata.version` is below the level its brokers support, so the features of the newer releases stay off. Brokers on different releases wait for `broker-versions-differ`. | Finalize the upgrade (irreversible for most levels). |
 | `inter-broker-protocol-behind` | info | Brokers of a ZooKeeper-based cluster whose `inter.broker.protocol.version` is older than the release they run. | None: set it in `server.properties` and restart the brokers one at a time. |
-| `listener-plaintext-open` | warning | PLAINTEXT listeners other than the controller listeners on brokers without an authorizer, or with `allow.everyone.if.no.acl.found=true`. | None: require authentication or keep the listeners private, and use ACLs. |
+| `listener-plaintext-open` | warning | PLAINTEXT listeners other than the controller listeners on brokers that let unauthenticated clients in: without an authorizer, with `allow.everyone.if.no.acl.found=true` where the broker shows it, or with an authorizer that admits Brokerium while it connects without authentication. | None: require authentication or keep the listeners private, and use ACLs. |
 | `listener-sasl-plain-cleartext` | warning | SASL_PLAINTEXT listeners that accept the mechanism PLAIN (`sasl.enabled.mechanisms` of the listener or the broker): passwords cross the network in clear text. | None: use SASL_SSL for PLAIN, or SCRAM. |
 | `internal-topic-settings` | warning | `offsets.topic.replication.factor` or `transaction.state.log.replication.factor` below 3, or `transaction.state.log.min.isr` below 2, on a cluster with 3 or more brokers. | None: change `server.properties` and restart the brokers one at a time. |
 | `health-<code>` | of the issue | Every current health issue of the cluster, for example `health-under_min_isr` or `health-broker_fenced`, so that the tab lists everything in one place. `mixed_versions` shows as `broker-versions-differ`. | None. |
@@ -71,6 +73,15 @@ Notes on the rules:
   `process.roles`), cordons and replication throttles, sensitive configs, configs that some brokers
   do not know, and configs at their default on every broker, whose defaults change between
   releases.
+- `broker-versions-differ` compares the releases that the agents report or, without agents, that
+  Brokerium estimates from the protocol versions of the brokers; estimates such as `3.4 to 3.5`
+  that overlap count as one release.
+- Kafka shows `allow.everyone.if.no.acl.found` and `super.users` as sensitive, without their
+  values. Brokerium connects over PLAINTEXT without credentials as `User:ANONYMOUS`, like every
+  client of a PLAINTEXT listener, and reading the broker configurations needs `DESCRIBE_CONFIGS` on
+  the cluster: when the authorizer admits Brokerium this way, `listener-plaintext-open` counts the
+  brokers, because unauthenticated clients have at least that access. With credentials of its own,
+  Brokerium finds the brokers without an authorizer and those that show the value.
 
 ## Fixes
 
@@ -86,8 +97,11 @@ The fixes use these operations:
 - `change-replication-factor` (Enterprise): raises or lowers the replication factor of topics,
   internal topics included;
 - `alter-topic-configs` (Enterprise): sets or removes topic configs such as `min.insync.replicas`;
-- `align-broker-configs` (Enterprise): gives dynamic broker configs one cluster-wide value;
-- `rebalance`.
+- `align-broker-configs` (Enterprise): gives dynamic broker configs one cluster-wide value and
+  removes the values of single brokers; it refuses read-only and sensitive configs, those that
+  differ by design and the cordons and throttles of operations;
+- `rebalance`;
+- `finalize-upgrade`.
 
 ## Acknowledging and muting
 
@@ -102,10 +116,11 @@ Viewers see problems; operators and admins acknowledge, mute and plan fixes. The
 
 ## Metrics
 
-With the [monitoring](monitoring.md) endpoint `GET /metrics` on and a license that covers
-problems, the server exposes `brokerium_cluster_problems{cluster,code,severity}`: the number of
-current problems of a cluster with a code and a severity, without the muted ones. A code without
-problems has no series, so an alert such as
+With the [metrics endpoint](monitoring.md#the-metrics-endpoint) `GET /metrics` on and a license
+that covers `monitoring` and `problems`, the server exposes
+`brokerium_cluster_problems{cluster,code,severity}`: the number of current problems of a cluster
+with a code and a severity, without the muted ones, from the latest evaluation and without
+requests to Kafka. A code without problems has no series, so an alert such as
 `sum by (cluster) (brokerium_cluster_problems{severity="critical"}) > 0` fires while a cluster has
 a critical problem that nobody muted.
 
