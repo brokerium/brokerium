@@ -6,10 +6,23 @@ package e2e
 
 import (
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+// upgradeTargets is the part of GET /api/v1/clusters/{id}/upgrade-targets that the scenario checks.
+type upgradeTargets struct {
+	Current struct {
+		Version string `json:"version"`
+	} `json:"current"`
+	Targets []struct {
+		Version  string   `json:"version"`
+		Allowed  bool     `json:"allowed"`
+		Problems []string `json:"problems"`
+	} `json:"targets"`
+}
 
 // TestRollingUpgrade is scenario 8: upgrade every node one at a time from 4.3.1 to 4.4.0 and
 // finalize metadata.version afterwards.
@@ -22,6 +35,22 @@ func TestRollingUpgrade(t *testing.T) {
 	before := waitView(t, c, id, 2*time.Minute, "a healthy cluster", healthy)
 	produce(t, c, id, "before-upgrade", 6, 60)
 	t.Logf("metadata.version before: %s", before.Health.MetadataVersion)
+
+	var releases struct {
+		Versions []string `json:"versions"`
+		Source   string   `json:"source"`
+		Error    string   `json:"error"`
+	}
+	c.must(http.StatusOK, "GET", "/api/v1/kafka-releases", nil, &releases)
+	t.Logf("Kafka releases from %s: %v %s", releases.Source, releases.Versions, releases.Error)
+	if want := os.Getenv("BROKERIUM_E2E_RELEASE_SOURCE"); want != "" && releases.Source != want {
+		t.Errorf("Kafka releases from %s (%s), want %s", releases.Source, releases.Error, want)
+	}
+	var targets upgradeTargets
+	c.must(http.StatusOK, "GET", "/api/v1/clusters/"+id+"/upgrade-targets?version="+to, nil, &targets)
+	if targets.Current.Version != from || len(targets.Targets) != 1 || !targets.Targets[0].Allowed {
+		t.Fatalf("upgrade targets %+v, want %s allowed for a cluster on %s", targets, to, from)
+	}
 
 	plan := c.plan(id, "rolling-upgrade", map[string]any{"version": to})
 	warned := false
@@ -57,6 +86,10 @@ func TestRollingUpgrade(t *testing.T) {
 	}
 	if v.Health.MetadataVersion != before.Health.MetadataVersion {
 		t.Errorf("metadata.version changed before finalizing: %s -> %s", before.Health.MetadataVersion, v.Health.MetadataVersion)
+	}
+	c.must(http.StatusOK, "GET", "/api/v1/clusters/"+id+"/upgrade-targets?version="+to, nil, &targets)
+	if targets.Current.Version != to || len(targets.Targets) != 1 || targets.Targets[0].Allowed {
+		t.Errorf("upgrade targets after the upgrade %+v, want %s refused for a cluster on it", targets, to)
 	}
 
 	c.run(id, name, "finalize-upgrade", map[string]any{}, 5*time.Minute)

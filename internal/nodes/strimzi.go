@@ -13,6 +13,7 @@ import (
 
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/kafka"
+	"github.com/brokerium/brokerium/internal/kafkacompat"
 	"github.com/brokerium/brokerium/internal/ops"
 	"github.com/brokerium/brokerium/internal/provider/strimzi"
 	"github.com/brokerium/brokerium/internal/store"
@@ -184,19 +185,22 @@ func (m *Manager) planStrimziUpgrade(ctx context.Context, p *ops.Planner, versio
 	if err != nil {
 		return nil, err
 	}
-	current := k.Status.KafkaVersion
-	if current != "" && compareVersions(version, current) <= 0 {
-		return nil, fmt.Errorf("target %s is not newer than the running version %s", version, current)
+	target, ok := kafkacompat.ParseVersion(version)
+	if !ok {
+		return nil, fmt.Errorf("invalid version %q", version)
+	}
+	u := newUpgradeCluster(p.View, managed{}, m.kafkaReleases(ctx))
+	u.strimziRelease(k.Status.KafkaVersion)
+	check := u.check(target)
+	if !check.Allowed {
+		return nil, fmt.Errorf("cannot upgrade to %s: %s", version, strings.Join(check.Problems, "; "))
 	}
 	pin := k.Spec.Kafka.MetadataVersion
 	if pin == "" {
 		pin = k.Status.KafkaMetadataVersion
 	}
 	doc := ops.PlanDoc{Summary: fmt.Sprintf("Set the Kafka version of %s/%s to %s; Strimzi rolls the pods one by one",
-		sc.Namespace, sc.Name, version), Warnings: []string{}}
-	for _, bug := range issuesOf(version) {
-		doc.Warnings = append(doc.Warnings, "target "+version+" has "+bug+"; prefer 4.3.2 or later")
-	}
+		sc.Namespace, sc.Name, version), Warnings: u.warnings(check, target)}
 	if pin != "" {
 		doc.Warnings = append(doc.Warnings, "metadataVersion stays pinned at "+pin+" until you run finalize-upgrade")
 	}

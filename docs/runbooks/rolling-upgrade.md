@@ -7,12 +7,16 @@ Automated as `TestRollingUpgrade` in [test/e2e/upgrade_test.go](../../test/e2e/u
 
 ## What Brokerium checks before it plans
 
+The checks come from the compatibility table in `internal/kafkacompat`
+([ADR 0029](../adr/0029-zookeeper-clusters.md), [upgrades](../guide/operations.md#upgrades)).
+
 | Check | Rule | Source |
 | --- | --- | --- |
-| Version order | The target is newer than the running version. | Kafka upgrade notes |
-| Upgrade path | Kafka 4.x needs a KRaft cluster on 3.3 or later; upgrade to 3.9 first otherwise. | [Kafka upgrade notes](https://kafka.apache.org/43/getting-started/upgrade/) |
-| Java | Every agent reports its Java runtime; brokers and controllers of Kafka 4.x need Java 17 or later. | [Kafka Java versions](https://kafka.apache.org/43/operations/java-version/) |
-| Known defects | KAFKA-20979 affects 4.1.0 up to 4.3.1 (no fix in 4.2.x): the plan warns for both the current and the target version. Prefer 4.3.2 or 4.4.0. | [KAFKA-20979](https://issues.apache.org/jira/browse/KAFKA-20979) |
+| Current release | The releases that the agents report for their Kafka process, not the cluster settings; brokers without an agent count with the release their protocol versions tell. | [ADR 0029](../adr/0029-zookeeper-clusters.md) |
+| Version order | The target is newer than the oldest release a node runs and not older than the newest one: Brokerium does not downgrade. | Kafka upgrade notes |
+| Upgrade path | Kafka 4.x needs a KRaft cluster on 3.3 or later (upgrade to 3.9 first otherwise) and `metadata.version` 3.3-IV3 or later. ZooKeeper-based clusters reach 4.x only through 3.9.1 or later and the migration. | [Kafka upgrade notes](https://kafka.apache.org/40/getting-started/upgrade/), `MetadataVersion.java` |
+| Java | Every agent reports its Java runtime; brokers and controllers of Kafka 3.x need Java 11 or later, of Kafka 4.x Java 17 or later. Runtimes that the line does not support are warnings. | [Kafka Java versions](https://kafka.apache.org/44/operations/java-version/) of each line |
+| Known defects | The plan warns about defects of the target and of the running release, such as KAFKA-20979 in 4.1.0 up to 4.3.1 (no fix in 4.1.x and 4.2.x), and names the releases that fix them. Prefer 4.3.2 or 4.4.0. | [The defect table](../guide/operations.md#upgrades), the Apache Kafka issue tracker |
 | Health | The health gate runs before the first node and after every node. | [ADR 0008](../adr/0008-operations-engine.md) |
 
 ## Order of steps
@@ -38,14 +42,16 @@ previous version.
 cluster name. `kraft.version` is not touched there; a static quorum is migrated with
 `migrate-quorum`.
 
-In the dashboard: cluster page, tab **Upgrade**: enter the version, preview the plan, confirm;
-after checking the cluster on the new binaries, press **Finalize** and type the cluster name.
+In the dashboard: cluster page, tab **Upgrade**: choose one of the releases it offers, preview the
+plan, confirm; after checking the cluster on the new binaries, press **Finalize** and type the
+cluster name.
 
 ## Rollback
 
 - Before finalization the previous release can still run on the same data, because
   `metadata.version` was not raised. Brokerium does not automate downgrades yet: a
-  `rolling-upgrade` only accepts newer versions and `rolling-restart` keeps each node on its
-  active version. A downgrade operation is on the roadmap.
+  `rolling-upgrade` only accepts releases newer than the oldest node and not older than the
+  newest one, so an interrupted upgrade can be finished but not reverted, and `rolling-restart`
+  keeps each node on its active version. A downgrade operation is on the roadmap.
 - After finalization `metadata.version` generally cannot be lowered without losing metadata;
   keep the new version or restore from backups.

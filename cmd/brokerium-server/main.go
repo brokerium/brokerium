@@ -20,6 +20,7 @@ import (
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/config"
 	"github.com/brokerium/brokerium/internal/edition"
+	"github.com/brokerium/brokerium/internal/kafkacompat"
 	"github.com/brokerium/brokerium/internal/metrics"
 	"github.com/brokerium/brokerium/internal/nodes"
 	"github.com/brokerium/brokerium/internal/ops"
@@ -114,7 +115,8 @@ func run(log *slog.Logger) error {
 	}
 	nodeManager := &nodes.Manager{Store: st, Gateway: gateway, Docker: dockerClusters.Client(), DockerClusters: dockerClusters,
 		Clusters: clusters, Log: log, Cfg: nodes.Config{AgentEndpoint: cfg.DockerAgentEndpoint, AgentImage: cfg.AgentImage,
-			LabNetwork: cfg.LabNetwork, ServerInContainer: dockerClusters.InContainer(), KafkaMirror: cfg.KafkaMirror}}
+			LabNetwork: cfg.LabNetwork, ServerInContainer: dockerClusters.InContainer(), KafkaMirror: cfg.KafkaMirror},
+		Releases: &kafkacompat.Releases{Mirror: cfg.KafkaMirror, Log: log}}
 	engine.Extend(nodeManager)
 	editionAPIs, err := setupEdition(ctx, editionDeps{cfg: cfg, store: st, clusters: clusters, engine: engine, box: box,
 		sampler: sampler, log: log})
@@ -137,6 +139,7 @@ func run(log *slog.Logger) error {
 		&api.NodesAPI{Gateway: gateway, Pools: nodeManager, PublicURL: cfg.PublicURL, AgentEndpoint: cfg.AgentEndpoint,
 			Proxy: cfg.AgentProxy, NoProxy: cfg.AgentNoProxy, CertificateWarning: certWarning,
 			Transport: cfg.AgentTransport, InsecureEndpoint: cfg.AgentInsecureEndpoint, InsecureTLS: cfg.AgentInsecureTLS},
+		&api.UpgradesAPI{Advisor: nodeManager},
 	}, editionAPIs...)
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
