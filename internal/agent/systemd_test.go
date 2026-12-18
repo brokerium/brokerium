@@ -117,7 +117,7 @@ func TestStartWithoutRoot(t *testing.T) {
 		}
 	}
 	env, err := os.ReadFile(k.kafkaEnvPath())
-	if err != nil || !strings.HasSuffix(string(env), "\nKAFKA_HEAP_OPTS=-Xmx512m -Xms512m\nLOG_DIR="+k.logDir()+"\n") {
+	if err != nil || !strings.HasSuffix(string(env), "\nKAFKA_HEAP_OPTS=-Xmx512m -Xms512m\nLOG_DIR="+k.logDir()+"\nBROKERIUM_KAFKA_CONFIG="+k.configPath()+"\n") {
 		t.Errorf("kafka.env = %q (%v)", env, err)
 	}
 	if _, err := os.Stat(k.unitFile); !os.IsNotExist(err) {

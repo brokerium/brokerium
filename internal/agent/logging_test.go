@@ -41,7 +41,7 @@ func TestBoundedLogsUnderTheUnitOfTheInstaller(t *testing.T) {
 		path := filepath.Join(k.managedDir(), tt.file)
 		env, err := os.ReadFile(k.kafkaEnvPath())
 		want := "# Managed by brokerium-agent; changes are overwritten.\nKAFKA_HEAP_OPTS=-Xmx1g -Xms1g\nKAFKA_LOG4J_OPTS=" + tt.option + path +
-			"\nLOG_DIR=" + k.logDir() + "\n"
+			"\nLOG_DIR=" + k.logDir() + "\nBROKERIUM_KAFKA_CONFIG=" + k.configPath() + "\n"
 		if err != nil || string(env) != want {
 			t.Errorf("Kafka %s: kafka.env\n%s\nwant\n%s", tt.version, env, want)
 		}

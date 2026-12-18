@@ -250,3 +250,18 @@ func TestValidateUsersAndPasswords(t *testing.T) {
 		t.Error("ValidateScram accepted PLAIN")
 	}
 }
+
+func TestValidateTakeoverUnit(t *testing.T) {
+	t.Parallel()
+	for _, unit := range []string{"kafka.service", "confluent-server.service", "kafka@1.service", "kafka_2.13.service"} {
+		if err := ValidateTakeoverUnit(unit); err != nil {
+			t.Errorf("%s: %v", unit, err)
+		}
+	}
+	for _, unit := range []string{"", "kafka", "kafka.socket", "-kafka.service", "kafka:1.service", "kafka service.service",
+		"kafka.service,start", "../kafka.service", "brokerium-kafka.service", "brokerium-agent.service"} {
+		if err := ValidateTakeoverUnit(unit); err == nil {
+			t.Errorf("%q is accepted", unit)
+		}
+	}
+}

@@ -30,6 +30,9 @@ const (
 	// SealedConfig: sealed properties in WriteConfig and sealed SCRAM credentials in FormatStorage
 	// (ADR 0026).
 	SealedConfig = "sealed-config"
+	// Takeover: InspectKafka, SwitchUnit and the takeover fields of InstallKafka and WriteConfig
+	// (ADR 0028). Only agents that run Kafka as a systemd unit have it.
+	Takeover = "takeover"
 )
 
 // capability is what the server needs to know about a capability: the first agent version with
@@ -47,11 +50,12 @@ var known = map[string]capability{
 	Paths:        {"0.5.0", "report several data directories and the metadata and log directories"},
 	Logging:      {"0.5.0", "bound the Kafka log files"},
 	SealedConfig: {"0.5.0", "write passwords into the Kafka configuration and create SCRAM users when it formats the storage"},
+	Takeover:     {"0.5.0", "take over the Kafka unit, configuration and installation of an adopted node"},
 }
 
 // All lists the capabilities in a fixed order.
 func All() []string {
-	return []string{SealedFiles, Artifacts, Autostart, HostFacts, Paths, Logging, SealedConfig}
+	return []string{SealedFiles, Artifacts, Autostart, HostFacts, Paths, Logging, SealedConfig, Takeover}
 }
 
 // Since is the first agent version with a capability, empty for unknown ones.

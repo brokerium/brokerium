@@ -92,6 +92,8 @@ func flags() (*flag.FlagSet, *agent.Config) {
 		"adopt an existing node: its server.properties, never rewritten (storage is never formatted)")
 	fs.StringVar(&cfg.KafkaUser, "kafka-user", env("BROKERIUM_AGENT_KAFKA_USER", agenthost.KafkaAccount),
 		"account that runs Kafka in the systemd unit an agent running as root writes")
+	fs.StringVar(&cfg.TakeoverUnit, "takeover-unit", env("BROKERIUM_AGENT_TAKEOVER_UNIT", ""),
+		"the operator's systemd unit of an adopted node, which the agent stops and disables when the node is taken over")
 	return fs, cfg
 }
 

@@ -129,8 +129,8 @@ message Hello {
   string agent_version = 1;
   NodeStatus status = 2;
   // What the agent supports beyond the commands of agents before 0.5.0 (ADR 0027): sealed-files,
-  // artifacts, autostart, host-facts, paths, logging and sealed-config. Agents before 0.5.0 send
-  // none, and the server refuses features that need a capability the agent lacks.
+  // artifacts, autostart, host-facts, paths, logging, sealed-config and takeover (ADR 0028). Agents
+  // before 0.5.0 send none, and the server refuses features that need a capability the agent lacks.
   repeated string capabilities = 3;
   // X25519 public key (32 bytes) of the agent for sealed payloads. The agent creates the key pair
   // once and keeps it across restarts and enrollments; agents before 0.5.0 send none.
@@ -174,6 +174,9 @@ message Command {
     // Agents with the capability artifacts.
     InstallArtifact install_artifact = 18;
     RemoveArtifacts remove_artifacts = 19;
+    // Agents with the capability takeover (ADR 0028).
+    InspectKafka inspect = 20;
+    SwitchUnit switch_unit = 21;
   }
 }
 
@@ -182,6 +185,10 @@ message Command {
 message InstallKafka {
   string version = 1;
   string mirror_url = 2;
+  // Install the release into the Kafka directory of the agent even when the node runs it from the
+  // installation of its operator, so that it runs from clean libs once it is taken over; the node
+  // keeps the operator's installation until SwitchUnit. Capability takeover.
+  bool own_directory = 3;
 }
 
 // WriteConfig replaces server.properties and JVM settings of the node. Agents before 0.5.0 ignore
@@ -204,6 +211,9 @@ message WriteConfig {
   // adds them to the properties and writes server.properties with mode 0640 and the group kafka; a
   // key must not be in both. Capability sealed-config.
   bytes sealed_properties = 6;
+  // An adopted node: write the configuration that brokerium-kafka.service starts Kafka with after
+  // SwitchUnit; the operator's server.properties stays as it is. Capability takeover.
+  bool takeover = 7;
 }
 
 // SecretProperties are the entries of server.properties that WriteConfig seals.
@@ -319,6 +329,8 @@ message CommandResult {
   string error = 3;
   NodeStatus status = 4;
   string output = 5;
+  // The answer to InspectKafka.
+  KafkaInspection inspection = 6;
 }
 
 message MetaProperties {
@@ -447,4 +459,103 @@ message KafkaProcess {
   bool mixed_versions = 4;
   // Account that runs the process.
   string user = 5;
+}
+
+// InspectKafka reads how the operator runs Kafka on an adopted node and changes nothing (ADR 0028):
+// its server.properties, the systemd unit and the JVM options of the running Kafka process, the
+// installed release and the data directories.
+message InspectKafka {
+  // The server.properties to read; empty for the one in the command line of the Kafka process, else
+  // in the ExecStart of the unit, else --kafka-config of the agent.
+  string config_path = 1;
+  // The unit that runs Kafka; empty for the takeover unit of the agent.
+  string unit = 2;
+  // X25519 public key (32 bytes) of a key pair the server made for this inspection. The agent seals
+  // the properties that hold secrets for it (agentseal, with the node id); without a key it leaves
+  // them out.
+  bytes seal_public_key = 3;
+}
+
+// KafkaInspection is what InspectKafka found.
+message KafkaInspection {
+  // The server.properties that was read and the SHA-256 (hex) of its content.
+  string config_path = 1;
+  string config_sha256 = 2;
+  // Its entries, with the --override options of the command line, without the secrets.
+  map<string, string> properties = 3;
+  // Names of the entries that hold secrets: passwords, keys, credentials and JAAS settings.
+  repeated string secret_keys = 4;
+  // A SecretProperties message with those entries, sealed for seal_public_key; empty without a key.
+  bytes sealed_secret_properties = 5;
+  // The unit that runs Kafka; unset when none was named and the agent has no takeover unit.
+  KafkaUnit unit = 6;
+  // The Kafka process; pid 0 when none runs.
+  KafkaProcess process = 7;
+  JvmOptions jvm = 8;
+  // The release of the installation the process runs, read from its libs, and its directory.
+  string kafka_version = 9;
+  string kafka_home = 10;
+  // log.dirs (or log.dir) and metadata.log.dir of the configuration.
+  repeated string data_dirs = 11;
+  string metadata_dir = 12;
+  // The unit the install script lets the agent stop, start, disable and enable
+  // (BROKERIUM_AGENT_TAKEOVER_UNIT); empty for none.
+  string takeover_unit = 13;
+  // The account brokerium-kafka.service runs Kafka as.
+  string kafka_user = 14;
+  // brokerium-kafka.service runs the process already: the operator stopped their own unit.
+  bool agent_unit = 15;
+}
+
+// KafkaUnit is a systemd unit, as systemctl show reports it.
+message KafkaUnit {
+  string name = 1;
+  // The command line of ExecStart.
+  string exec_start = 2;
+  string user = 3;
+  // Environment= assignments; the values of variables that hold secrets are left out.
+  repeated string environment = 4;
+  repeated string environment_files = 5;
+  string fragment_path = 6;
+  // ActiveState and UnitFileState, such as active and enabled.
+  string active_state = 7;
+  string unit_file_state = 8;
+  int64 main_pid = 9;
+}
+
+// JvmOptions are the options of a Kafka process: from its environment when the agent may read it,
+// else from its command line, where kafka-run-class.sh put them. Values of system properties that
+// hold secrets are left out.
+message JvmOptions {
+  // KAFKA_HEAP_OPTS: -Xmx and -Xms.
+  string heap_opts = 1;
+  // KAFKA_OPTS, the options between the class path and the main class.
+  string kafka_opts = 2;
+  // KAFKA_JVM_PERFORMANCE_OPTS.
+  string performance_opts = 3;
+  // The -javaagent options of KAFKA_OPTS, such as the Prometheus JMX exporter.
+  repeated string java_agents = 4;
+  // The other options before the class path: GC logging, JMX and the logging configuration.
+  repeated string other = 5;
+  // Read from /proc/<pid>/environ; false when they come from the command line.
+  bool from_environment = 6;
+  // The java binary of the process.
+  string java = 7;
+}
+
+// SwitchUnit moves Kafka of an adopted node to brokerium-kafka.service (ADR 0028): it stops and
+// disables the operator's unit, then starts and enables brokerium-kafka.service with the
+// configuration of WriteConfig with takeover and the release InstallKafka installed into the
+// directory of the agent. The node is no longer adopted; it keeps the data directories of the
+// operator's configuration. rollback goes back: it stops and disables brokerium-kafka.service,
+// enables and starts the operator's unit, and the node is adopted again.
+message SwitchUnit {
+  // The operator's unit, which must be the takeover unit of the agent; empty when
+  // brokerium-kafka.service runs the adopted node already.
+  string unit = 1;
+  bool rollback = 2;
+  // The release that brokerium-kafka.service starts.
+  string version = 3;
+  // How long Kafka may take for a controlled shutdown; 120 seconds when unset.
+  int32 stop_timeout_seconds = 4;
 }
