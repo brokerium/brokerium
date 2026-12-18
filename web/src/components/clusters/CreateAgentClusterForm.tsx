@@ -20,6 +20,7 @@ import {
 import { IconAlertTriangle, IconLockOpen, IconServerBolt } from '@tabler/icons-react';
 import { useState } from 'react';
 
+import { useNewClusterSettings } from '@ee';
 import { type PlannedCluster, useCreateNewCluster } from '../../api/clusters';
 import { useNodes, useUpdateNode } from '../../api/nodes';
 import { useDefaultKafkaVersion } from '../../api/server';
@@ -88,7 +89,8 @@ export function CreateAgentClusterForm({ onCancel, onDone }: CreateAgentClusterF
   const brokers = chosen.filter((h) => isBroker(h.role)).length;
   const nameError = name !== '' && !CLUSTER_NAME_PATTERN.test(name) ? 'Lowercase letters, digits and dashes' : undefined;
   const versionError = newClusterVersionError(version, defaultVersion);
-  const valid = name !== '' && !nameError && !versionError && check.errors.length === 0;
+  const settings = useNewClusterSettings({ provider: 'agent', version: versionError ? null : version.trim(), brokers });
+  const valid = name !== '' && !nameError && !versionError && check.errors.length === 0 && !settings.error;
 
   const edit = (id: string, change: HostEdit) => setEdits((all) => ({ ...all, [id]: { ...all[id], ...change } }));
 
@@ -107,8 +109,8 @@ export function CreateAgentClusterForm({ onCancel, onDone }: CreateAgentClusterF
       setSaving(false);
     }
     create.mutate(
-      { name, provider: 'agent', params: { version: version.trim(), quorum, nodes: bootstrapNodes(hosts) } },
-      { onSuccess: setPlanned },
+      { name, provider: 'agent', params: { version: version.trim(), quorum, nodes: bootstrapNodes(hosts), ...settings.params } },
+      { onSuccess: setPlanned, onError: settings.planFailed },
     );
   };
 
@@ -262,6 +264,7 @@ export function CreateAgentClusterForm({ onCancel, onDone }: CreateAgentClusterF
           </List>
         </Alert>
       )}
+      {settings.section}
       {check.warnings.map((w) => (
         <Alert key={w} color="yellow" variant="light" icon={<IconAlertTriangle size={18} />}>
           {w}

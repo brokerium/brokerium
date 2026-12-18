@@ -3,11 +3,11 @@
 // Exports of the edition module @ee: src/ee in Enterprise builds (VITE_EDITION=enterprise),
 // src/ee-community otherwise. Both modules export dashboardEdition, enterpriseRoutes,
 // navExtensions, clusterTabs, overviewColumns, topicActions, topicTabs, groupActions,
-// brokersTabActions, planViews and useConfigCatalog with these types.
+// brokersTabActions, planViews, useConfigCatalog and useNewClusterSettings with these types.
 
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
-import type { Edition, GroupDetail, OperationPlan } from '../api/types';
+import type { Edition, GroupDetail, OperationParams, OperationPlan } from '../api/types';
 
 /** The edition the dashboard was built for. */
 export interface DashboardEdition {
@@ -103,3 +103,29 @@ export type ConfigScope = 'broker' | 'topic';
  * table calls it.
  */
 export type UseConfigCatalog = (clusterId: string, scope: ConfigScope) => ReadonlyMap<string, ConfigKeyInfo> | undefined;
+
+/** The cluster that a creation form plans, as the settings of Enterprise features in the form see it. */
+export interface NewClusterShape {
+  provider: 'docker' | 'agent';
+  /** The Kafka version of the form; null while the form has no version that new clusters run. */
+  version: string | null;
+  /** Brokers and combined nodes; 0 while the form has none. */
+  brokers: number;
+}
+
+/** The parameters of bootstrap-cluster that Enterprise features set. */
+export type NewClusterParams = Pick<OperationParams['bootstrap-cluster'], 'configuration' | 'kafkaClusterId'>;
+
+/** What Enterprise features add to the forms that create Docker and agent clusters. */
+export interface NewClusterSettings {
+  /** Shown after the fields of the form; null without such features. */
+  section: ReactNode;
+  params: NewClusterParams;
+  /** Why the cluster cannot be planned with these settings; undefined when it can. */
+  error?: string;
+  /** Shows the values that the server refused when planning failed. */
+  planFailed: (error: unknown) => void;
+}
+
+/** Hook of the forms that create Docker and agent clusters; every render of a form calls it. */
+export type UseNewClusterSettings = (cluster: NewClusterShape) => NewClusterSettings;
