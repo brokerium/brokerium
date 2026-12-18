@@ -3,7 +3,9 @@
 // Package jmxexporter holds the configurations of the Prometheus JMX exporter that Brokerium runs
 // on the Kafka nodes it manages (ADR 0024, ADR 0027): the example configurations of the exporter
 // for KRaft clusters and for ZooKeeper-based brokers, whose metric names the monitoring panels
-// chart.
+// chart. The directory profiles holds only files of the exporter: the configurations, unchanged
+// apart from a header, and the license and notice files that make notices reproduces for them
+// (internal/tools/notices), which also names the release they come from.
 package jmxexporter
 
 import (
@@ -26,9 +28,9 @@ type Profile struct {
 func (p Profile) Config() []byte { return slices.Clone(p.config) }
 
 var (
-	//go:embed kafka-kraft-3_0_0.yml
+	//go:embed profiles/kafka-kraft-3_0_0.yml
 	kraftConfig []byte
-	//go:embed kafka-2_0_0.yml
+	//go:embed profiles/kafka-2_0_0.yml
 	zooKeeperConfig []byte
 )
 

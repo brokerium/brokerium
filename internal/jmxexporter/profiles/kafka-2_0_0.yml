@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright The Prometheus Authors
+# Copyright 2012-present The Prometheus jmx_exporter Authors
 #
 # Managed by Brokerium; changes are overwritten.
 # examples/kafka-2_0_0.yml of the Prometheus JMX exporter 1.7.0
-# (https://github.com/prometheus/jmx_exporter), unchanged: the profile of Brokerium for
-# brokers of ZooKeeper-based clusters.
+# (https://github.com/prometheus/jmx_exporter), unchanged apart from this header: the profile of
+# Brokerium for brokers of ZooKeeper-based clusters.
 lowercaseOutputName: true
 
 rules:

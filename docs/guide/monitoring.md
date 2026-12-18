@@ -57,9 +57,10 @@ The plan has these steps, and you confirm it like every other operation:
    last, with `KAFKA_OPTS=-javaagent:<jar>=<host>:<port>:<profile>`.
 4. Remove other versions of the exporter from the nodes.
 
-The profiles are the example configurations of the exporter, unchanged: `kafka-kraft-3_0_0` for
-brokers, combined nodes and controllers of KRaft clusters and `kafka-2_0_0` for brokers on
-ZooKeeper. Every later restart, upgrade, configuration change or new node of the cluster renders the
+The profiles are the example configurations of the exporter 1.7.0, unchanged apart from a header
+with their license and origin: `kafka-kraft-3_0_0` for brokers, combined nodes and controllers of
+KRaft clusters and `kafka-2_0_0` for brokers on ZooKeeper. They keep the Apache License 2.0 of the
+exporter; `NOTICE` names them and reproduces the notice of the exporter. Every later restart, upgrade, configuration change or new node of the cluster renders the
 exporter again: a node that joins the cluster gets it when its configuration is written, and the
 exporter stays when the license ends. Running `install-jmx-exporter` again changes the port or the
 bind, and moves every node to the release of the exporter that the server installs.

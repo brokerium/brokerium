@@ -35,7 +35,9 @@ metrics next to the cluster instead of storing a second copy.
   in the server (1.7.0), `WriteFiles` with the profile of the node, and `KAFKA_OPTS` in a rolling
   restart behind health gates. The port is 9141 unless the plan sets another one, and the exporter
   listens on every address of the host or on the address the node advertises. The profiles are
-  `kafka-kraft-3_0_0.yml` for KRaft nodes and `kafka-2_0_0.yml` for brokers on ZooKeeper, unchanged.
+  `kafka-kraft-3_0_0.yml` for KRaft nodes and `kafka-2_0_0.yml` for brokers on ZooKeeper, unchanged
+  apart from a header; they keep the Apache License 2.0 of the exporter, and `make notices` names
+  them in `NOTICE` ([ADR 0030](0030-third-party-notices.md)).
   The exporter of a cluster lives in the table `jmx_exporters` and, like the configuration of
   [ADR 0025](0025-kafka-configuration.md), is rendered whatever the license: every later restart
   keeps it and nodes that join get it. `remove-jmx-exporter` restarts the nodes without it and then

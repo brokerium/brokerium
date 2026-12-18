@@ -16,7 +16,16 @@ Notices of third-party components
 
 Brokerium includes third-party components. THIRD_PARTY_NOTICES, distributed
 with this file, lists each of them with its version and license and reproduces
-its license files. The notice files of these components follow.
+its license files.
+
+These files of Brokerium are copies of files of other projects and keep the
+licenses of these projects:
+
+  internal/jmxexporter/profiles/kafka-2_0_0.yml
+  internal/jmxexporter/profiles/kafka-kraft-3_0_0.yml
+    from github.com/prometheus/jmx_exporter 1.7.0, licensed under Apache-2.0
+
+The notice files of the components follow.
 
 -- github.com/aws/aws-sdk-go-v2: NOTICE.txt --
 
@@ -101,3 +110,18 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+-- github.com/prometheus/jmx_exporter: internal/jmxexporter/profiles/NOTICE --
+
+Prometheus exporter for JMX beans.
+Copyright 2012-present The Prometheus jmx_exporter Authors
+
+This product includes software developed at
+SoundCloud Ltd. (https://soundcloud.com/).
+
+This product includes software developed by the Caffeine Authors
+(https://github.com/ben-manes/caffeine/).
+
+This product includes software developed by The Legion of the Bouncy Castle Inc.
+(https://www.bouncycastle.org/). Bouncy Castle is licensed under the MIT License
+(https://www.bouncycastle.org/licence.html).
