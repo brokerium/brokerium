@@ -20,6 +20,7 @@ import {
   problemsOf,
   sameDesired,
   sameHeap,
+  sentence,
   updateModeLabel,
   valueError,
 } from './configuration';
@@ -165,6 +166,15 @@ describe('keys', () => {
     expect(filterKeys(keys, 'RETENTION', false, form).map((k) => k.name)).toEqual(['log.retention.ms']);
     expect(filterKeys(keys, 'requests', false, form).map((k) => k.name)).toEqual(['num.io.threads']);
     expect(filterKeys(keys, '', true, form).map((k) => k.name)).toEqual(['log.retention.ms']);
+  });
+});
+
+describe('sentence', () => {
+  it('starts a message of the server with a capital letter', () => {
+    expect(sentence('the brokers of this cluster do not run brokerium-agent')).toBe(
+      'The brokers of this cluster do not run brokerium-agent',
+    );
+    expect(sentence('')).toBe('');
   });
 });
 

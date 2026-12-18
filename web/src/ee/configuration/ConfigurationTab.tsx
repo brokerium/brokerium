@@ -49,6 +49,7 @@ import {
   parseHeap,
   problemsByField,
   problemsOf,
+  sentence,
   valueError,
 } from './configuration';
 import { KeyTable } from './KeyTable';
@@ -278,7 +279,7 @@ function ConfigurationEditor({ clusterId, view }: EditorProps) {
       )}
       {!view.static.allowed && (
         <Alert color="gray" variant="light" icon={<IconInfoCircle size={18} />} title="Static keys and the heap cannot change">
-          {view.static.reason}
+          {sentence(view.static.reason ?? '')}
         </Alert>
       )}
       {saveError && (

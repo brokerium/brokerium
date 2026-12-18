@@ -171,6 +171,11 @@ export function valueError(key: Pick<CatalogKey, 'type'>, raw: string): string |
   }
 }
 
+/** A message of the server, which continues a sentence there, as a sentence of its own. */
+export function sentence(message: string): string {
+  return message.charAt(0).toUpperCase() + message.slice(1);
+}
+
 /** Whether the form may set a key, and why not. */
 export function keyAvailability(key: ConfigurationKey, staticAllowed: boolean, staticReason?: string): Availability {
   if (key.owned) return { allowed: false, reason: `Brokerium sets ${key.name} from ${key.owned}` };
