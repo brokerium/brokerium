@@ -40,26 +40,40 @@ never returned by the API. Back up the key together with the database.
   access. Kafka releases are downloaded from Apache, or first from the mirror the server sets
   with `BROKERIUM_KAFKA_MIRROR`, and checked against the SHA-512 published on
   `downloads.apache.org` (`archive.apache.org` for older releases), never against a checksum
-  from the server or the mirror.
+  from the server or the mirror. Artifacts such as the JMX exporter javaagent are checked against
+  the SHA-256 that the server pins for their version.
 - What the agent accepts from the server: Kafka versions in the `x.y.z` form; properties for
   `server.properties` whose names consist of letters, digits, `.`, `_` and `-` and whose values
-  contain no control characters; heap options made only of `-Xms<size>` and `-Xmx<size>`. The
-  server checks the same rules when cluster settings are saved and before it sends a command,
-  so neither an operator nor a server can add lines to `server.properties`, the systemd unit or
-  its environment file or pass other JVM options.
+  contain no control characters; heap options made only of `-Xms<size>` and `-Xmx<size>`;
+  `KAFKA_OPTS` only as `-javaagent:<jar>=<host>:<port>:<file>` with a jar the agent installed
+  and a configuration file it wrote; files only below its directory for Kafka
+  (`/var/lib/brokerium-agent/kafka`), with names of letters, digits, `.`, `_` and `-` in parts
+  that do not start with `.`, up to 1 MiB each. The server checks the same rules when cluster
+  settings are saved and before it sends a command, so neither an operator nor a server can add
+  lines to `server.properties`, the systemd unit or its environment file, pass other JVM options
+  or write files elsewhere.
+- Agents from 0.5.0 create an X25519 key pair in their state (`seal.key`, mode 0600) and announce
+  the public key when they connect. Secrets for Kafka, such as TLS keys and JAAS files, are
+  encrypted for that key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM) and opened only by
+  the agent, so they never cross the agent transport in clear text, not even the
+  [insecure transport](#agents-behind-a-tls-terminating-proxy) behind a proxy. The encryption
+  names the node, so a payload for one node does not open on another.
 - To find the Kafka process it runs and Kafka processes it does not run, the agent reads the
   command lines of the processes on the host from `/proc`. It reports only the process id, start
   time, Kafka version and user of Kafka brokers and controllers (main class `kafka.Kafka`).
 - On hosts the agent runs as the `brokerium-agent` account and Kafka as `kafka`; neither runs
   as root. The agent reaches Kafka in three ways:
-  - sudo, with a rule in `/etc/sudoers.d/brokerium-agent` that allows `systemctl start`, `stop`
-    and `restart` of `brokerium-kafka.service` and nothing else, not even `daemon-reload`;
-  - the files it owns: its state with the client key (mode 0600) in `/var/lib/brokerium-agent`,
-    `server.properties`, the Kafka releases in `/opt/brokerium/kafka` and the link `current`
-    to the active one, and `kafka.env` with the heap options, which systemd reads and which
-    pass the same checks as the configuration (only `-Xms` and `-Xmx`);
-  - the `kafka` group: the data directory is `kafka:kafka` with mode 2770 and Kafka runs with
-    `UMask=0007`, so the agent formats and wipes storage without root.
+  - sudo, with a rule in `/etc/sudoers.d/brokerium-agent` that allows `systemctl start`, `stop`,
+    `restart`, `enable` and `disable` of `brokerium-kafka.service` and nothing else, not even
+    `daemon-reload`;
+  - the files it owns: its state with the client key and the seal key (mode 0600) in
+    `/var/lib/brokerium-agent`, `server.properties`, the files for Kafka in its `kafka`
+    directory (mode 0640, group `kafka`), the Kafka releases in `/opt/brokerium/kafka` and the
+    link `current` to the active one, the artifacts in `/opt/brokerium/artifacts`, and
+    `kafka.env` with the heap, `KAFKA_OPTS` and the logging configuration, which systemd reads
+    and which pass the same checks as the configuration;
+  - the `kafka` group: the data and metadata directories are `kafka:kafka` with mode 2770 and
+    Kafka runs with `UMask=0007`, so the agent formats and wipes storage without root.
 
   The units and the sudo rule belong to root and are written only by the install script, so
   the agent cannot change which account Kafka runs as or what else systemd starts. It can act

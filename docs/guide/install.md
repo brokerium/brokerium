@@ -179,7 +179,8 @@ restart and upgrade nodes. They connect out to the server (no inbound port on th
 authenticate with a one-time join token and then with a client certificate from the server's
 own CA (or, [behind a TLS-terminating proxy](#agents-behind-a-tls-terminating-proxy), with
 signed messages), and execute only typed commands (install a Kafka release with its SHA-512
-checked, write the configuration, format storage, start, stop, report status).
+checked, write the configuration, format storage, start, stop, report status; from 0.5.0 also
+write files for Kafka and install artifacts such as the JMX exporter with their SHA-256 checked).
 
 1. In the dashboard open **Nodes**, create a join token and copy the command:
 
@@ -194,11 +195,21 @@ checked, write the configuration, format storage, start, stop, report status).
 2. The script installs `/usr/local/bin/brokerium-agent`, writes `/etc/brokerium-agent.env`
    (mode 0600) and starts `brokerium-agent.service`, which runs as the `brokerium-agent`
    account, not as root. Kafka itself runs as `brokerium-kafka.service` under the `kafka`
-   account, so restarting or upgrading the agent never stops Kafka. Hosts need systemd, sudo,
-   Java 17 or later and `curl`.
+   account, so restarting or upgrading the agent never stops Kafka, and the unit is enabled
+   while the node runs, so Kafka [starts with the host](#kafka-starts-with-the-host). Hosts need
+   systemd, sudo, Java 17 or later and `curl`.
 3. The host appears on the **Nodes** page. When you create a cluster or add a node, you choose
    the hosts that run Kafka ([agent clusters](clusters.md#agent-clusters)); the names of the
    hosts do not matter.
+
+Click the name of a host on the **Nodes** page for its details: the version of its agent and what
+it supports, its [Kafka directories](#kafka-directories) with their disk use, the limits of the
+[Kafka log files](#bounded-kafka-log-files) and the host facts that agents from 0.5.0 read when
+they connect, every five minutes and after Kafka starts or stops: the operating system and kernel,
+memory and swap, transparent huge pages, `net.core.rmem_max`, `net.core.wmem_max`,
+`vm.max_map_count`, `vm.swappiness`, the open-file and process limits of the Kafka process,
+whether its unit is enabled, the Kafka jars it runs, the size of its log files and the Java
+version. The same data is in `GET /api/v1/nodes`.
 
 Every node has an **advertised host**: the address the listeners of its Kafka node advertise,
 which clients, the other nodes and the server connect to. It starts as the host name the agent
@@ -225,20 +236,46 @@ expired, create a join token for its node (`{"nodeId": "<node id>"}` in
 name, advertised host and role, and Kafka is not touched.
 
 Installer variables: `BROKERIUM_AGENT_VERSION` (release tag), `BROKERIUM_AGENT_URL` (download
-from your own mirror) with `BROKERIUM_AGENT_SHA256` (its expected checksum),
-`BROKERIUM_AGENT_KAFKA_DATA_DIR` (the Kafka data directory, below), and
-`BROKERIUM_AGENT_TRANSPORT`, `BROKERIUM_AGENT_TLS` and `BROKERIUM_AGENT_CA_FILE` for
+from your own mirror) with `BROKERIUM_AGENT_SHA256` (its expected checksum), the
+[Kafka directories](#kafka-directories) below, and `BROKERIUM_AGENT_TRANSPORT`,
+`BROKERIUM_AGENT_TLS` and `BROKERIUM_AGENT_CA_FILE` for
 [agents behind a TLS-terminating proxy](#agents-behind-a-tls-terminating-proxy). Binaries from
 GitHub releases are always checked against the `SHA256SUMS` of the release.
 
-`BROKERIUM_AGENT_KAFKA_DATA_DIR` is the directory where Kafka stores its data, by default
-`/var/lib/kafka/data`: an absolute path of letters, digits and `._/@:+-`. The script creates it
-and lets the agent write to it. The agent reports it, and Brokerium configures it as `log.dirs`
-of the Kafka node on the host, so Kafka writes where the agent formats storage, measures the disk
-and wipes data. Choose it before the host runs Kafka: when it changes later, the node is
-configured with the new, empty directory at its next restart and does not start. Agents before
-0.3.2 do not report the directory, so their nodes get `/var/lib/kafka/data`; adopted nodes keep
-the `log.dirs` of their own `server.properties`.
+### Kafka directories
+
+| Variable | Default | Kafka setting |
+| --- | --- | --- |
+| `BROKERIUM_AGENT_KAFKA_DATA_DIRS` | `/var/lib/kafka/data` | `log.dirs`: the data directories, separated by commas, for example one per disk (JBOD). |
+| `BROKERIUM_AGENT_KAFKA_DATA_DIR` | | One data directory, the form of earlier releases, which keeps working. Set this or `BROKERIUM_AGENT_KAFKA_DATA_DIRS`, not both. |
+| `BROKERIUM_AGENT_KAFKA_METADATA_DIR` | in the first data directory | `metadata.log.dir`: the KRaft metadata log, for example on a small, fast disk. |
+| `BROKERIUM_AGENT_KAFKA_LOG_DIR` | `/var/lib/brokerium-agent/logs` | `LOG_DIR`: the log files of Kafka, such as `server.log`. |
+| `BROKERIUM_AGENT_KAFKA_DIR` | `/opt/brokerium/kafka` | The Kafka releases the agent installs. |
+
+```bash
+curl -fsSL https://brokerium.example.com/api/v1/agent/install.sh | \
+  sudo BROKERIUM_AGENT_SERVER=brokerium.example.com:8443 BROKERIUM_AGENT_TOKEN=brk1.… \
+  BROKERIUM_AGENT_KAFKA_DATA_DIRS=/data/disk1/kafka,/data/disk2/kafka \
+  BROKERIUM_AGENT_KAFKA_METADATA_DIR=/data/meta/kafka BROKERIUM_AGENT_KAFKA_LOG_DIR=/var/log/kafka sh
+```
+
+Directories are absolute paths of letters, digits and `._/@:+-` without `.` or `..` parts. Data
+directories must not overlap; the metadata directory is one of them or apart from all of them;
+the log directory and the Kafka directory are apart from the data and from each other. Data,
+metadata and Kafka directories lie outside `/var/lib/brokerium-agent`, which the uninstall script
+removes; a log directory in it is one of its entries. The script checks the directories before it
+changes anything, creates them for the `kafka` account with the group `kafka`, lets the agent unit
+write to them (`ReadWritePaths`) and writes them to `/etc/brokerium-agent.env`. A missing
+directory, such as an unmounted disk, does not keep the agent from starting.
+
+The agent reports its directories and the disk use of every data and metadata directory, and
+Brokerium configures `log.dirs`, `metadata.log.dir` and `LOG_DIR` of the Kafka node on the host
+from them, so Kafka writes where the agent formats storage, measures the disks and wipes data.
+Choose them before the host runs Kafka: a node whose directories change is configured with the
+new, empty directories at its next restart and does not start. Agents before 0.5.0 report only
+the first data directory, and agents before 0.3.2 none, so their nodes get `log.dirs` of that
+directory or `/var/lib/kafka/data`; adopted nodes keep the directories of their own
+`server.properties`.
 
 ### What the installer sets up
 
@@ -246,19 +283,21 @@ the `log.dirs` of their own `server.properties`.
 | --- | --- | --- |
 | `kafka` | system account without login | Runs Kafka. |
 | `brokerium-agent` | system account without login, member of `kafka` | Runs the agent. |
-| `/var/lib/brokerium-agent` | `brokerium-agent`, 0711 | Agent state: identity, client certificate and key (0600), `server.properties`, `kafka.env`. Kafka writes its logs to `logs/`. |
-| `/opt/brokerium/kafka` | `brokerium-agent:kafka`, 0755 | Kafka releases the agent installed; `current` points at the active one. |
-| `/var/lib/kafka/data` (`BROKERIUM_AGENT_KAFKA_DATA_DIR`) | `kafka:kafka`, 2770 | Kafka data, the `log.dirs` of the node. New files belong to the `kafka` group, through which the agent formats and wipes storage. |
-| `brokerium-kafka.service` | root | `User=kafka`, `UMask=0007`, heap options from `kafka.env`, starts the release behind `current`. `SuccessExitStatus=143`: Kafka exits with 143 after a controlled shutdown, so a stopped node is inactive, not failed. Not enabled: after a host reboot the agent starts it when Kafka was running before, and a node stopped from Brokerium stays stopped. |
-| `brokerium-agent.service` | root | `User=brokerium-agent`, `SupplementaryGroups=kafka`, `ProtectSystem=full`, `ProtectHome=yes`, `PrivateTmp=yes`. `Restart=always` with `RestartPreventExitStatus=6`: an agent whose node was [deleted](#remove-an-agent) stays stopped. |
+| `/var/lib/brokerium-agent` | `brokerium-agent`, 0711 | Agent state: identity, client certificate and keys (0600, among them `seal.key`, the key that secrets for the agent are encrypted for), `server.properties`, `kafka.env`. Kafka writes its logs to `logs/` unless `BROKERIUM_AGENT_KAFKA_LOG_DIR` names another directory. |
+| `/var/lib/brokerium-agent/kafka` | `brokerium-agent:kafka`, 2750 | Files the agent writes for Kafka, mode 0640, readable for the `kafka` group: the logging configuration and, for features that need them, configuration files and secrets. |
+| `/opt/brokerium/kafka` (`BROKERIUM_AGENT_KAFKA_DIR`) | `brokerium-agent:kafka`, 0755 | Kafka releases the agent installed; `current` points at the active one. |
+| `/opt/brokerium/artifacts` | `brokerium-agent:kafka`, 0755 | Artifacts the agent installed for Kafka, such as the Prometheus JMX exporter javaagent, one directory per kind and version, checked against their SHA-256. Older versions stay until Brokerium removes them. |
+| `/var/lib/kafka/data` (`BROKERIUM_AGENT_KAFKA_DATA_DIRS`), the metadata directory | `kafka:kafka`, 2770 | Kafka data, the `log.dirs` and `metadata.log.dir` of the node. New files belong to the `kafka` group, through which the agent formats and wipes storage. A log directory outside the agent state gets the same owner and mode. |
+| `brokerium-kafka.service` | root | `User=kafka`, `UMask=0007`, `LimitNOFILE=1000000`, `LOG_DIR`, and the heap, `KAFKA_OPTS` and the logging configuration from `kafka.env`; starts the release behind `current`. `SuccessExitStatus=143`: Kafka exits with 143 after a controlled shutdown, so a stopped node is inactive, not failed. Enabled while the node runs ([Kafka starts with the host](#kafka-starts-with-the-host)). |
+| `brokerium-agent.service` | root | `User=brokerium-agent`, `SupplementaryGroups=kafka`, `ProtectSystem=full`, `ProtectHome=yes`, `PrivateTmp=yes`, `ReadWritePaths=` the agent state, the Kafka directories and the artifacts. `Restart=always` with `RestartPreventExitStatus=6`: an agent whose node was [deleted](#remove-an-agent) stays stopped. |
 | `/etc/sudoers.d/brokerium-agent` | root, 0440 | The sudo rule below. |
 
 The agent controls Kafka through one sudo rule (the path of `systemctl` is the one on the
-host):
+host): it starts, stops and restarts the Kafka unit and enables and disables it, nothing else.
 
 ```text
 Defaults:brokerium-agent !requiretty
-brokerium-agent ALL=(root) NOPASSWD: /usr/bin/systemctl start brokerium-kafka.service, /usr/bin/systemctl stop brokerium-kafka.service, /usr/bin/systemctl restart brokerium-kafka.service
+brokerium-agent ALL=(root) NOPASSWD: /usr/bin/systemctl start brokerium-kafka.service, /usr/bin/systemctl stop brokerium-kafka.service, /usr/bin/systemctl restart brokerium-kafka.service, /usr/bin/systemctl enable brokerium-kafka.service, /usr/bin/systemctl disable brokerium-kafka.service
 ```
 
 The script checks the rule with `visudo` and `sudo -l` before it relies on it. It stops
@@ -266,6 +305,52 @@ without changing the agent when sudo is not installed, when `visudo` rejects the
 `/etc/sudoers` does not include `/etc/sudoers.d`. sudo cannot gain root when the no new
 privileges flag is set, so the agent unit keeps `NoNewPrivileges=no` and avoids options that
 imply it, such as `SystemCallFilter=`, `RestrictNamespaces=` or `PrivateDevices=`.
+
+### Kafka starts with the host
+
+`brokerium-kafka.service` is enabled while its node runs: the agent enables it when it starts
+Kafka and disables it before it stops Kafka for Brokerium, for example when a broker is
+decommissioned. A host that reboots therefore starts every node that ran and none that Brokerium
+stopped, without waiting for the agent or the server. When the unit is not enabled, as on hosts
+whose install script did not grant `enable` and `disable` yet, the agent starts Kafka itself after
+a reboot, before it enrolls or connects, so an expired agent certificate, a used join token in
+`/etc/brokerium-agent.env` or a server that is down never keeps Kafka down; it then enables the
+unit. Agents that [run as root](#hosts-with-an-agent-running-as-root) run `systemctl` themselves;
+Docker lab nodes run Kafka as a child of the agent, which starts it again when it starts.
+
+Hosts installed before 0.5.0 lack the sudo rules for `enable` and `disable`. Run the install
+command on them again ([below](#running-the-install-command-again)); until then Kafka starts and
+stops as before, the agent logs that sudo refused to change the autostart, and the host facts
+show the unit as `disabled`.
+
+### Bounded Kafka log files
+
+The logging configuration of the Kafka releases rolls `server.log`, `controller.log`,
+`state-change.log`, `kafka-request.log`, `log-cleaner.log` and `kafka-authorizer.log` every hour
+and never deletes the rolled files, which fill the disk of a node that runs for months. On the
+nodes Brokerium manages, the agent writes a logging configuration for the Kafka line of the node
+to `/var/lib/brokerium-agent/kafka` (`log4j2.yaml` for Kafka 4, `log4j.properties` for Kafka 3)
+with the appenders and loggers of the default configuration of that line, and starts Kafka with it
+(`KAFKA_LOG4J_OPTS`). Rolled files older than 7 days, and those beyond the newest 100 of each log,
+are deleted: by log4j2 at every rollover on Kafka 4, and by the agent every five minutes on
+Kafka 3, whose log4j does not delete files. The garbage collection log keeps the rotation of the
+Kafka scripts.
+
+The configuration takes effect when Brokerium configures a node: when it creates it, and at a
+rolling restart or a rolling upgrade. Adopted nodes keep their own logging configuration, and so
+do nodes whose agent is older than 0.5.0. The details of a node on the **Nodes** page show the
+limits it applies, and its host facts the size and number of the files in its log directory.
+
+### Running the install command again
+
+Run the install command from the **Nodes** page on a host again to update its agent, to give it
+the sudo rules and unit settings of a newer release (such as those for
+[autostart](#kafka-starts-with-the-host) from 0.5.0) or to change its
+[directories](#kafka-directories). The script keeps the identity of the agent, so the new join
+token stays unused, keeps the directories of the earlier install unless variables give others (an
+empty `BROKERIUM_AGENT_KAFKA_METADATA_DIR=` moves the metadata log back to the first data
+directory), and restarts only the agent: a running Kafka keeps running and gets new unit settings
+at its next restart, for example the next rolling restart.
 
 ### Hosts with an agent running as root
 
@@ -419,6 +504,12 @@ server. Hosts therefore still need HTTPS access to one of these two hosts, direc
 When the mirror answers with an error or sends no data for a minute, the agent moves on to the
 Apache mirrors.
 
+Artifacts that features install next to Kafka, such as the Prometheus JMX exporter javaagent, come
+from the same mirror first, as `<mirror>/<kind>/<version>/<file>`, then from their publisher:
+`https://artifacts.example.com/kafka/jmx-exporter/1.7.0/jmx_prometheus_javaagent-1.7.0.jar`, then
+the GitHub release of `prometheus/jmx_exporter`. Brokerium pins the SHA-256 of every version it
+installs, and the agent refuses a file with another checksum.
+
 ### Adopting running nodes
 
 Set `BROKERIUM_AGENT_KAFKA_CONFIG` to the node's `server.properties` and
@@ -460,8 +551,10 @@ prints what it removed, and running it again removes what is left.
 | Option | Effect |
 | --- | --- |
 | `--stop-kafka` | Stops `brokerium-kafka.service` when it runs. Kafka runs from the configuration in the agent state, so without this option the script changes nothing while Kafka runs. The unit of Kafka is removed with the agent. |
-| `--remove-kafka` | Removes the Kafka releases in `/opt/brokerium/kafka`. |
-| `--delete-data` | Deletes the Kafka data directory, `BROKERIUM_AGENT_KAFKA_DATA_DIR` of `/etc/brokerium-agent.env` (default `/var/lib/kafka/data`). Once that file is gone, pass the directory after `sudo`: `sudo BROKERIUM_AGENT_KAFKA_DATA_DIR=/data/kafka sh -s -- --delete-data`. |
+| `--remove-kafka` | Removes the Kafka releases, `BROKERIUM_AGENT_KAFKA_DIR` of `/etc/brokerium-agent.env` (default `/opt/brokerium/kafka`), and the artifacts in `/opt/brokerium/artifacts`. |
+| `--delete-data` | Deletes the Kafka data directories and the metadata directory, `BROKERIUM_AGENT_KAFKA_DATA_DIRS` or `BROKERIUM_AGENT_KAFKA_DATA_DIR` and `BROKERIUM_AGENT_KAFKA_METADATA_DIR` of `/etc/brokerium-agent.env` (default `/var/lib/kafka/data`). Once that file is gone, pass them after `sudo`: `sudo BROKERIUM_AGENT_KAFKA_DATA_DIRS=/data/disk1/kafka,/data/disk2/kafka sh -s -- --delete-data`. |
+
+A log directory outside `/var/lib/brokerium-agent` stays, with the logs of Kafka in it.
 
 Agents before 0.3.2 keep connecting after their node was deleted, and units written by earlier
 install scripts restart a newer agent every five seconds; the uninstall script removes both.
