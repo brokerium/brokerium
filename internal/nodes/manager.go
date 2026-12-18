@@ -328,7 +328,7 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 	}
 	rf := min(3, len(brokers))
 	s.ReplicationFactor, s.MinISR = rf, min(2, rf)
-	s = settingsOf(&store.Cluster{Settings: s.toMap()})
+	s = settingsOf(&store.Cluster{Provider: p.Cluster.Provider, Settings: s.toMap()})
 
 	var hosts, initial, static []string
 	for _, c := range voters {
@@ -1155,6 +1155,17 @@ func (m *Manager) planRestart(ctx context.Context, p *ops.Planner, raw json.RawM
 }
 
 func restartPlan(p *ops.Planner, mn managed, params restartParams) (*ops.Planned, error) {
+	steps, restarted, err := restartSteps(p, mn, params)
+	if err != nil {
+		return nil, err
+	}
+	return &ops.Planned{Doc: ops.PlanDoc{Summary: fmt.Sprintf("Restart %d node(s) one at a time, controllers first and the quorum leader last",
+		len(restarted)), Warnings: foreignWarnings(restarted)}, Steps: steps}, nil
+}
+
+// restartSteps restarts the nodes of params one at a time, each followed by a health gate, and
+// returns the steps with the nodes it restarts.
+func restartSteps(p *ops.Planner, mn managed, params restartParams) ([]ops.StepSpec, []*store.Node, error) {
 	only := map[int32]bool{}
 	for _, id := range params.NodeIDs {
 		only[id] = true
@@ -1173,12 +1184,11 @@ func restartPlan(p *ops.Planner, mn managed, params restartParams) (*ops.Planned
 		restarted = append(restarted, n)
 	}
 	if len(restarted) == 0 {
-		return nil, errors.New("no managed nodes to restart")
+		return nil, nil, errors.New("no managed nodes to restart")
 	}
 	steps = append(steps, ops.StepSpec{Name: "Elect preferred leaders", Kind: ops.KindElectPreferred, Args: ops.ReassignArgs{}})
 	steps = append(steps, syncSteps(p.Cluster, mn)...)
-	return &ops.Planned{Doc: ops.PlanDoc{Summary: fmt.Sprintf("Restart %d node(s) one at a time, controllers first and the quorum leader last",
-		len(restarted)), Warnings: foreignWarnings(restarted)}, Steps: steps}, nil
+	return steps, restarted, nil
 }
 
 type upgradeParams struct {
