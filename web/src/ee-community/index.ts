@@ -11,6 +11,7 @@ import type {
   OverviewColumn,
   TopicAction,
   TopicTab,
+  UpgradeSection,
 } from '../lib/edition';
 
 export const dashboardEdition: DashboardEdition = { edition: 'community' };
@@ -26,3 +27,5 @@ export const overviewColumns: OverviewColumn[] = [];
 export const topicActions: TopicAction[] = [];
 
 export const topicTabs: TopicTab[] = [];
+
+export const upgradeSections: UpgradeSection[] = [];

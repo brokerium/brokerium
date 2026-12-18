@@ -10,12 +10,14 @@ import type {
   OverviewColumn,
   TopicAction,
   TopicTab,
+  UpgradeSection,
 } from '../lib/edition';
-import { MESSAGE_TOOLS, MONITORING, PROBLEMS } from './features';
+import { MESSAGE_TOOLS, MONITORING, NODE_TAKEOVER, PROBLEMS } from './features';
 import { ProblemCountsCell } from './problems/ProblemCountsCell';
 import { CopyMessagesAction } from './topic/CopyMessagesAction';
 import { DeleteRecordsAction } from './topic/DeleteRecordsAction';
 import { SearchPanel } from './topic/SearchPanel';
+import { UpgradeHints } from './upgrades/UpgradeHints';
 
 export const ENTERPRISE_MARKER = 'brokerium-enterprise-dashboard-7c41e9';
 
@@ -49,3 +51,5 @@ export const topicActions: TopicAction[] = [
 ];
 
 export const topicTabs: TopicTab[] = [{ feature: MESSAGE_TOOLS, value: 'search', label: 'Search', Component: SearchPanel }];
+
+export const upgradeSections: UpgradeSection[] = [{ feature: NODE_TAKEOVER, Component: UpgradeHints }];

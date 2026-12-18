@@ -35,6 +35,8 @@ const (
 	Monitoring   = "monitoring"
 	// Problems finds risks in clusters (ADR 0023).
 	Problems = "problems"
+	// NodeTakeover takes over existing nodes and gives upgrade hints (ADR 0028, ADR 0029).
+	NodeTakeover = "node-takeover"
 )
 
 // Catalog lists the features of Brokerium Enterprise.
@@ -44,6 +46,8 @@ var Catalog = []Feature{
 		"on every cluster, and a Prometheus endpoint with the health, lag and traffic of all clusters."},
 	{ID: Problems, Title: "Problems", Description: "Find risky settings, versions and placement in clusters, with " +
 		"explanations and planned fixes such as changing the replication factor."},
+	{ID: NodeTakeover, Title: "Node takeover", Description: "Takeover of existing nodes: their configuration, Kafka " +
+		"installation and unit, and upgrade hints."},
 }
 
 // Lookup returns the catalog entry of a feature.

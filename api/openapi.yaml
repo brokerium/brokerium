@@ -1277,6 +1277,26 @@ paths:
               schema: { $ref: "#/components/schemas/UpgradeReport" }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/upgrade-hints:
+    parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+    get:
+      tags: [upgrades]
+      summary: The next releases to upgrade a cluster to
+      description: >-
+        Brokerium Enterprise, feature `node-takeover`. Role: viewer. From the report of
+        `GET /api/v1/clusters/{id}/upgrade-targets`, in order: the latest release of the newest line
+        that the nodes run, then for KRaft clusters the latest release of Kafka 4.x. When the
+        cluster cannot be upgraded to that one yet, the newest release of a later line that it can
+        be upgraded to comes before it. ZooKeeper-based clusters and clusters in migration get a
+        note instead.
+      responses:
+        "200":
+          description: The hints.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpgradeHints" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /api/v1/nodes:
     get:
@@ -3039,6 +3059,28 @@ components:
           type: array
           description: Newer releases of the release list oldest first, or only the one of `version`.
           items: { $ref: "#/components/schemas/UpgradeTarget" }
+    UpgradeHint:
+      type: object
+      required: [kind, version, why, blocked, todo, warnings]
+      properties:
+        kind:
+          type: string
+          enum: [patch, line]
+          description: "`patch`: the latest release of the line that the cluster runs; `line`: a release of a later line."
+        version: { type: string, examples: ["4.4.0"] }
+        why: { type: array, items: { type: string }, description: "The reasons for the release, the main one first." }
+        blocked: { type: boolean, description: The cluster cannot be upgraded to the release yet. }
+        todo: { type: array, items: { type: string }, description: What to do first when the hint is blocked. }
+        warnings:
+          type: array
+          items: { type: string }
+          description: Known defects of the release and Java runtimes that its line does not support.
+    UpgradeHints:
+      type: object
+      required: [hints]
+      properties:
+        hints: { type: array, items: { $ref: "#/components/schemas/UpgradeHint" }, description: In the order to follow them. }
+        note: { type: string, description: Why there are no hints. }
     AuditEntry:
       type: object
       properties:
