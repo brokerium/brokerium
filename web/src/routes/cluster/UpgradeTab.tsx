@@ -2,6 +2,7 @@
 
 import { Alert, Anchor, Badge, Group, List, Select, SimpleGrid, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { IconAlertOctagon, IconAlertTriangle, IconArrowBigUpLines, IconFlagCheck, IconInfoCircle } from '@tabler/icons-react';
+import { upgradeSections } from '@ee';
 import { useState } from 'react';
 
 import { useNodes } from '../../api/nodes';
@@ -180,6 +181,10 @@ export default function UpgradeTab() {
           </List>
         </Alert>
       )}
+
+      {upgradeSections.map(({ feature, Component }) => (
+        <Component key={feature} clusterId={clusterId} />
+      ))}
 
       <Section title="Agent nodes" description="Kafka and Java versions reported by brokerium-agent on the nodes of this cluster">
         <AgentNodes clusterId={clusterId} report={report} />

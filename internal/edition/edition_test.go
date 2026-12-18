@@ -38,6 +38,10 @@ func TestCatalog(t *testing.T) {
 	if f, ok := Lookup(Problems); !ok || f.Title != "Problems" {
 		t.Errorf("Lookup(%q) = %+v, %v", Problems, f, ok)
 	}
+	if f, ok := Lookup(NodeTakeover); !ok || f.ID != "node-takeover" || f.Title != "Node takeover" ||
+		f.Description != "Takeover of existing nodes: their configuration, Kafka installation and unit, and upgrade hints." {
+		t.Errorf("Lookup(%q) = %+v, %v", NodeTakeover, f, ok)
+	}
 	if _, ok := Lookup("nope"); ok {
 		t.Error("Lookup found an unknown feature")
 	}

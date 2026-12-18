@@ -105,3 +105,23 @@ two-pass upgrade of ZooKeeper-based clusters follows with their adoption.
   with the checks of `rolling-upgrade` for every newer release, are Community: they make the
   existing upgrade correct ([ADR 0016](0016-editions-and-license-keys.md), amendment 2026-11-20).
   The Upgrade tab offers only the releases they allow and says why it does not offer newer ones.
+
+## Amendment 2026-12-18: upgrade hints of KRaft clusters
+
+- **Order.** The hints of a KRaft cluster are the latest release of the newest line that its nodes
+  run, then the latest release of Kafka 4.x, which KRaft clusters from 3.3 on reach in one rolling
+  upgrade without the lines between. When the cluster cannot be upgraded to that release yet, the
+  newest release of a later line that it can be upgraded to comes before it, and the 4.x hint is
+  marked blocked with the problems of the target as what to do first. Nodes on different releases
+  get the latest release of the newest line first, which brings every node to one release.
+- **Reasons.** Every hint names its line, the defects of the running release that it fixes, the
+  Java runtimes that the agents report against what its line needs and supports, and the known
+  defects of the release as warnings. Clusters without agents get hints from the release that
+  their brokers tell through their protocol versions, with a caution.
+- **Seam.** The hints follow the mode of the cluster: ZooKeeper-based clusters get a note until the
+  feature `zookeeper` adds their hints (the latest 3.9 release, at least 3.9.1, then the
+  migration) next to their adoption and two-pass upgrade; clusters in migration get hints once it
+  is finished.
+- **API and edition.** `GET /api/v1/clusters/{id}/upgrade-hints` in `ee/upgradehints`, from the
+  report of `GET /api/v1/clusters/{id}/upgrade-targets`, and a section of the Upgrade tab through
+  the dashboard extension point `upgradeSections`, both behind `node-takeover`.

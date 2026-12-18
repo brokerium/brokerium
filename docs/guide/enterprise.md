@@ -24,6 +24,7 @@ features behave correctly and safely.
 | Message tools | Delete records and empty topics, search, export and copy messages ([Topics and messages](messages.md)). |
 | Monitoring | Charts of broker, topic and JVM metrics from your Prometheus on every cluster, and a Prometheus endpoint with the health, lag and traffic of all clusters ([Monitoring](monitoring.md)). |
 | Problems | Rules that find risks in the replication, the placement, the broker settings, versions and listeners of clusters, with explanations and planned fixes such as changing the replication factor ([Problems](problems.md)). |
+| Node takeover | Upgrade hints for KRaft clusters: the next releases in order, with the Java runtimes of the hosts and the known defects ([Upgrades](operations.md#upgrades)). The takeover of existing nodes ([ADR 0028](../adr/0028-takeover-of-existing-nodes.md)) joins it. |
 
 The **License** page of the dashboard lists these features in both editions and shows which ones
 the license covers.

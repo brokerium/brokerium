@@ -2,7 +2,8 @@
 //
 // Exports of the edition module @ee: src/ee in Enterprise builds (VITE_EDITION=enterprise),
 // src/ee-community otherwise. Both modules export dashboardEdition, enterpriseRoutes,
-// navExtensions, clusterTabs, overviewColumns, topicActions and topicTabs with these types.
+// navExtensions, clusterTabs, overviewColumns, topicActions, topicTabs and upgradeSections with
+// these types.
 
 import type { ComponentType } from 'react';
 
@@ -60,4 +61,11 @@ export interface TopicTab {
   value: string;
   label: string;
   Component: ComponentType<{ clusterId: string; topic: string; partitionCount: number }>;
+}
+
+/** A section of an Enterprise feature on the Upgrade tab of a cluster, above its agent nodes. */
+export interface UpgradeSection {
+  /** Id of the Enterprise feature that the license must cover. */
+  feature: string;
+  Component: ComponentType<{ clusterId: string }>;
 }

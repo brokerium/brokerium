@@ -34,7 +34,7 @@ env:
   OTHER_SCENARIOS: TestStrimzi|TestAgentVMs
   # The scenarios of the Enterprise build (tags e2e,enterprise); the enterprise job fails for one
   # without a job.
-  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems
+  ENTERPRISE_SCENARIOS: TestEnterpriseMessageTools|TestEnterpriseMonitoring|TestEnterpriseProblems|TestEnterpriseZooKeeperProblems|TestEnterpriseUpgradeHints
 
 jobs:
   changes:

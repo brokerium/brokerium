@@ -116,6 +116,21 @@ Known defects that plans warn about:
 | [KAFKA-20732](https://issues.apache.org/jira/browse/KAFKA-20732): tiered storage deletes data within retention after a leader election | 3.9.x, 4.0.0 to 4.0.2, 4.1.0 to 4.1.2, 4.2.0 to 4.2.2, 4.3.0, 4.3.1 | 4.3.2, 4.4.0 (4.0.3, 4.1.3, 4.2.3 when released) | both, for brokers with `remote.log.storage.system.enable=true` |
 | [KAFKA-20979](https://issues.apache.org/jira/browse/KAFKA-20979): time index truncation is not flushed on clean shutdown | 4.1.0 to 4.3.1 | 4.3.2, 4.4.0 | both |
 
+**Upgrade hints** (Enterprise, feature `node-takeover`) propose on the Upgrade tab the next
+releases in order, each with a button that plans it:
+
+1. the latest release of the line that the cluster runs, which also finishes an interrupted upgrade;
+2. for KRaft clusters, the latest release of Kafka 4.x, in one rolling upgrade. When the cluster
+   cannot be upgraded to it yet, for example because hosts run Java 11, the newest release that it
+   can be upgraded to comes first, and the 4.x hint says what to do.
+
+Each hint says why: the line, the defects of the running release that it fixes, the Java runtimes
+that the agents report against what the line needs, and the known defects of the release itself.
+Clusters without agents get hints from the release their brokers tell, such as `4.3`, with a
+caution that they may run the proposed patch already. Hints for ZooKeeper-based clusters, the
+latest 3.9 release and then the migration to KRaft, come with the feature `zookeeper`.
+`GET /api/v1/clusters/<cluster id>/upgrade-hints` returns them.
+
 **The release list** comes from the directory listing of the mirror in `BROKERIUM_KAFKA_MIRROR`
 when one is set ([internal mirror](install.md#kafka-releases-from-an-internal-mirror)), else, or
 when the mirror has no listing, from https://archive.apache.org/dist/kafka/. The server reads it

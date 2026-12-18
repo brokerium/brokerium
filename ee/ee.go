@@ -16,6 +16,7 @@ import (
 	"github.com/brokerium/brokerium/ee/messagetools"
 	"github.com/brokerium/brokerium/ee/monitoring"
 	"github.com/brokerium/brokerium/ee/problems"
+	"github.com/brokerium/brokerium/ee/upgradehints"
 	"github.com/brokerium/brokerium/internal/api"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/config"
@@ -34,6 +35,7 @@ type Deps struct {
 	Engine   *ops.Engine
 	Box      *secrets.Box
 	Sampler  *metrics.Sampler
+	Upgrades api.UpgradeAdvisor
 	Log      *slog.Logger
 }
 
@@ -66,6 +68,7 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},
 		featureRoutes{feature: edition.Problems, routes: findings.Routes},
+		featureRoutes{feature: edition.NodeTakeover, routes: upgradehints.New(d.Upgrades).Routes},
 		mon.MetricsEndpoint(),
 	}, nil
 }
