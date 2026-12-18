@@ -33,6 +33,8 @@ type Feature struct {
 const (
 	MessageTools = "message-tools"
 	Monitoring   = "monitoring"
+	// Problems finds risks in clusters (ADR 0023).
+	Problems = "problems"
 )
 
 // Catalog lists the features of Brokerium Enterprise.
@@ -40,6 +42,8 @@ var Catalog = []Feature{
 	{ID: MessageTools, Title: "Message tools", Description: "Delete records and empty topics, search, export and copy messages."},
 	{ID: Monitoring, Title: "Monitoring", Description: "Charts of broker, topic and JVM metrics from your Prometheus " +
 		"on every cluster, and a Prometheus endpoint with the health, lag and traffic of all clusters."},
+	{ID: Problems, Title: "Problems", Description: "Find risky settings, versions and placement in clusters, with " +
+		"explanations and planned fixes such as changing the replication factor."},
 }
 
 // Lookup returns the catalog entry of a feature.

@@ -80,6 +80,24 @@ func signLicense(t *testing.T, priv ed25519.PrivateKey, features ...string) stri
 	return key
 }
 
+// withoutLicense skips the test unless the server runs the Enterprise edition without a license
+// key; it removes a key that an interrupted run of these scenarios left.
+func withoutLicense(t *testing.T, c *client) {
+	t.Helper()
+	var lic licenseView
+	c.must(http.StatusOK, "GET", "/api/v1/license", nil, &lic)
+	if lic.Edition != edition.Enterprise {
+		t.Skipf("the server runs the %s edition", lic.Edition)
+	}
+	if lic.License == nil {
+		return
+	}
+	if lic.License.Source != edition.SourceDatabase || lic.License.Customer != e2eCustomer {
+		t.Skipf("the server has a license key (source %s); run against a server without one", lic.License.Source)
+	}
+	c.must(http.StatusNoContent, "DELETE", "/api/v1/license", nil, nil)
+}
+
 // errorCode returns the code of an error response of the API.
 func errorCode(raw []byte) string {
 	var body struct {
@@ -118,18 +136,8 @@ type deletion struct {
 //	go test -tags e2e,enterprise -run TestEnterprise ./test/e2e
 func TestEnterpriseMessageTools(t *testing.T) {
 	c := newClient(t)
+	withoutLicense(t, c)
 	var lic licenseView
-	c.must(http.StatusOK, "GET", "/api/v1/license", nil, &lic)
-	if lic.Edition != edition.Enterprise {
-		t.Skipf("the server runs the %s edition", lic.Edition)
-	}
-	if lic.License != nil {
-		if lic.License.Source != edition.SourceDatabase || lic.License.Customer != e2eCustomer {
-			t.Skipf("the server has a license key (source %s); run against a server without one", lic.License.Source)
-		}
-		// Left over by an interrupted run.
-		c.must(http.StatusNoContent, "DELETE", "/api/v1/license", nil, nil)
-	}
 	beta := c.clusterID("beta")
 	base := "/api/v1/clusters/" + beta
 	topic := uniqueName("e2e-tools-")

@@ -15,6 +15,7 @@ import (
 	"github.com/brokerium/brokerium/ee/licensing"
 	"github.com/brokerium/brokerium/ee/messagetools"
 	"github.com/brokerium/brokerium/ee/monitoring"
+	"github.com/brokerium/brokerium/ee/problems"
 	"github.com/brokerium/brokerium/internal/api"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/config"
@@ -58,9 +59,13 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	if err != nil {
 		return nil, fmt.Errorf("monitoring: %w", err)
 	}
+	findings := problems.New(d.Store, d.Clusters, d.Log)
+	findings.Start(ctx)
+	d.Engine.Register(problems.OperationTypes(), problems.StepKinds())
 	return []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},
+		featureRoutes{feature: edition.Problems, routes: findings.Routes},
 		mon.MetricsEndpoint(),
 	}, nil
 }

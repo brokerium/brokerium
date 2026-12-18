@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Brokerium-Commercial
 
-import { IconChartLine } from '@tabler/icons-react';
+import { IconChartLine, IconStethoscope } from '@tabler/icons-react';
 import type { RouteObject } from 'react-router';
 
 import type {
@@ -11,7 +11,8 @@ import type {
   TopicAction,
   TopicTab,
 } from '../lib/edition';
-import { MESSAGE_TOOLS, MONITORING } from './features';
+import { MESSAGE_TOOLS, MONITORING, PROBLEMS } from './features';
+import { ProblemCountsCell } from './problems/ProblemCountsCell';
 import { CopyMessagesAction } from './topic/CopyMessagesAction';
 import { DeleteRecordsAction } from './topic/DeleteRecordsAction';
 import { SearchPanel } from './topic/SearchPanel';
@@ -31,9 +32,16 @@ export const navExtensions: NavExtension[] = [
 
 export const clusterTabs: ClusterTabExtension[] = [
   { feature: MONITORING, value: 'monitoring', label: 'Monitoring', icon: IconChartLine, load: () => import('./monitoring/MonitoringTab') },
+  {
+    feature: PROBLEMS,
+    value: 'problems',
+    label: 'Problems',
+    icon: IconStethoscope,
+    load: () => import('./problems/ProblemsTab'),
+  },
 ];
 
-export const overviewColumns: OverviewColumn[] = [];
+export const overviewColumns: OverviewColumn[] = [{ feature: PROBLEMS, header: 'Problems', Cell: ProblemCountsCell }];
 
 export const topicActions: TopicAction[] = [
   { feature: MESSAGE_TOOLS, label: 'Copy messages', Component: CopyMessagesAction },
