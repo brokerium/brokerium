@@ -1,7 +1,7 @@
 # ADR 0030: Third-party notices in every artifact
 
 - Status: accepted
-- Date: 2026-11-20
+- Date: 2026-11-20, refined 2026-12-18 with files copied from other projects
 
 ## Context
 
@@ -21,9 +21,16 @@ dependencies were not reproduced anywhere.
   with its version, its license and the full text of its license and notice files. Go licenses
   are identified with `github.com/google/licensecheck`, npm licenses come from `package.json`. A
   package without a license file gets the standard text of the license it declares.
+- Files copied from other projects, such as the profiles of the Prometheus JMX exporter in
+  `internal/jmxexporter/profiles`, live in a directory of their own with the license and notice
+  files of their project, keep its license in their SPDX header (`Apache-2.0` instead of the
+  license of Brokerium) and are listed with the project and its release in
+  `internal/tools/notices/copied.go`. The generator lists these projects in `THIRD_PARTY_NOTICES`
+  with the copied files and refuses a copy whose SPDX header does not name the license of its
+  project.
 - The generator also rewrites the section "Notices of third-party components" at the end of
-  `NOTICE`, which reproduces the notice files of the components; the text above it is edited by
-  hand.
+  `NOTICE`, which names the copied files and reproduces the notice files of the components; the
+  text above it is edited by hand.
 - Both files are committed. The server embeds `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`, and
   `ee/LICENSE` in Enterprise builds, and serves them to signed-in users at `GET /api/v1/notices`
   for the Licenses page of the dashboard. The images copy them to `/licenses`; the lab node image
@@ -38,7 +45,8 @@ dependencies were not reproduced anywhere.
 
 ## Consequences
 
-- A pull request that changes dependencies runs `make notices`.
+- A pull request that changes dependencies or copied files runs `make notices`; copying a file
+  from another project also adds its directory to `copied.go`.
 - After a Dependabot update `main` can carry outdated files until the next pull request, which
   fails until it regenerates them; published images and releases are not affected.
 - A dependency without a license file whose license has no standard text in

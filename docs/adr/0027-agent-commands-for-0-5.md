@@ -48,9 +48,13 @@ own choice.
   Kafka's default configuration of their line, rolled every hour: log4j2 for Kafka 4, whose
   rollover deletes rolled files by count and age (`IfAccumulatedFileCount`, `IfLastModified`),
   and log4j for 3.x, whose `DailyRollingFileAppender` deletes nothing, so the agent deletes the
-  rolled files every five minutes. Limits default to 7 days and 100 files per log; the server
-  sends these constants until they become part of the cluster configuration
-  ([ADR 0025](0025-kafka-configuration.md)). Adopted nodes keep their own configuration.
+  rolled files every five minutes. Limits default to 7 days and 100 files per log. They are part of
+  the configuration of the cluster ([ADR 0025](0025-kafka-configuration.md), columns
+  `log_max_age_days` and `log_max_files` of `kafka_configurations`), which the Enterprise feature
+  `configuration` changes; Community clusters keep the defaults. `apply-configuration` restarts the
+  nodes on Kafka 4 for a change, because log4j2 reads the limits when Kafka starts, and only writes
+  the configuration of nodes on Kafka 3, whose agent applies them at its next deletion. Adopted
+  nodes keep their own configuration.
 - **Autostart.** `StartKafka` enables `brokerium-kafka.service` and `StopKafka` disables it
   first, on agents with the capability `autostart`; there is no separate command. The agent
   reconciles the unit when it starts, so hosts converted from earlier agents get it enabled. The
@@ -66,7 +70,9 @@ own choice.
   `vm.swappiness`, the open-file and process limits of the Kafka process, whether its unit is
   enabled, the Kafka jars in the installation it runs, the size and count of the files in the log
   directory and, in the status, the Java version, read again with them. The server keeps the
-  latest facts apart from the status.
+  latest facts apart from the status; the rules of the feature `problems` read the facts of the
+  last hour, and keep the sizes of the log directory of that hour in memory to compare consecutive
+  facts.
 - **Paths.** The install script takes `BROKERIUM_AGENT_KAFKA_DATA_DIRS` (several data directories;
   `BROKERIUM_AGENT_KAFKA_DATA_DIR` stays), `BROKERIUM_AGENT_KAFKA_METADATA_DIR`,
   `BROKERIUM_AGENT_KAFKA_LOG_DIR` and `BROKERIUM_AGENT_KAFKA_DIR`, checks them like `agentcfg`,
@@ -75,9 +81,15 @@ own choice.
   (`directories`, field 17), formats and wipes all of them, and the server renders `log.dirs`,
   `metadata.log.dir` and `LOG_DIR` from what it reports. Nodes whose agents report nothing keep
   the defaults.
+- **The exporter in WriteConfig.** Every `WriteConfig` of a node renders `kafka_opts` from the
+  exporter of its cluster ([ADR 0024](0024-monitoring-through-prometheus.md)): it installs the
+  artifact and writes the profile `jmx-exporter.yaml` first when the node does not report them,
+  and leaves `kafka_opts` empty without an exporter, so a restart removes it.
 - **Edition.** The commands serve both editions. Autostart and bounded logs are Community fixes;
   sealed payloads, files and artifacts are used by the Enterprise features `security` and
-  `monitoring`; the checks on host facts belong to `problems`.
+  `monitoring`; the checks on host facts belong to `problems`: duplicate Kafka jars, socket buffers
+  above the kernel limits, growing log directories, old Java and kernels, autostart off,
+  `vm.max_map_count` below the segments, swap and transparent huge pages.
 
 ## Consequences
 

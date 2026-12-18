@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,10 +35,74 @@ type fakeStore struct {
 	monitoring map[string]*store.ClusterMonitoring
 	clusters   []*store.Cluster
 	operations []*store.Operation
+	nodes      []*store.Node
+	exporters  map[string]*store.JMXExporter
+	audits     []store.AuditEntry
 }
 
 func newFakeStore(clusters ...*store.Cluster) *fakeStore {
-	return &fakeStore{settings: map[string]*store.Setting{}, monitoring: map[string]*store.ClusterMonitoring{}, clusters: clusters}
+	return &fakeStore{settings: map[string]*store.Setting{}, monitoring: map[string]*store.ClusterMonitoring{}, clusters: clusters,
+		exporters: map[string]*store.JMXExporter{}}
+}
+
+func (f *fakeStore) ListNodes(_ context.Context, clusterID string) ([]*store.Node, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []*store.Node
+	for _, n := range f.nodes {
+		if clusterID == "" || (n.ClusterID != nil && *n.ClusterID == clusterID) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) GetJMXExporter(_ context.Context, clusterID string) (*store.JMXExporter, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.exporters[clusterID]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	cp := *e
+	return &cp, nil
+}
+
+func (f *fakeStore) SetJMXExporter(_ context.Context, e *store.JMXExporter) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.ContainsFunc(f.clusters, func(c *store.Cluster) bool { return c.ID == e.ClusterID }) {
+		return store.ErrNotFound
+	}
+	e.UpdatedAt = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	cp := *e
+	f.exporters[e.ClusterID] = &cp
+	return nil
+}
+
+func (f *fakeStore) DeleteJMXExporter(_ context.Context, clusterID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.exporters, clusterID)
+	return nil
+}
+
+func (f *fakeStore) ListJMXExporters(context.Context) ([]*store.JMXExporter, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []*store.JMXExporter
+	for _, id := range slices.Sorted(maps.Keys(f.exporters)) {
+		cp := *f.exporters[id]
+		out = append(out, &cp)
+	}
+	return out, nil
+}
+
+func (f *fakeStore) AddAudit(_ context.Context, e store.AuditEntry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.audits = append(f.audits, e)
+	return nil
 }
 
 func (f *fakeStore) GetSetting(_ context.Context, key string) (*store.Setting, error) {

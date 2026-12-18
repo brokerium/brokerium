@@ -11,7 +11,7 @@ import { type ConfigurationForm, formFromDesired, problemsByField, problemsOf, w
 import { KAFKA_CLUSTER_ID, newClusterErrors, newClusterParams, unknownKeys } from './newCluster';
 import { LockedNewClusterSettings, NewClusterSection } from './NewClusterSection';
 
-const EMPTY_FORM: ConfigurationForm = formFromDesired({ cluster: {}, brokers: {}, brokerHeap: '', controllerHeap: '' });
+const EMPTY_FORM: ConfigurationForm = formFromDesired({ cluster: {}, brokers: {}, brokerHeap: '', controllerHeap: '', logging: null });
 
 const NONE: NewClusterSettings = { section: null, params: {}, planFailed: () => undefined };
 

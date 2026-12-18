@@ -65,6 +65,7 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	if err != nil {
 		return nil, fmt.Errorf("monitoring: %w", err)
 	}
+	d.Engine.Register(mon.OperationTypes(), mon.StepKinds())
 	findings := problems.New(d.Store, d.Clusters, d.Log)
 	findings.Start(ctx)
 	d.Engine.Register(problems.OperationTypes(), problems.StepKinds())

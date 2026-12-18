@@ -189,6 +189,21 @@ func TestConfigurationAPI(t *testing.T) {
 	if retention == nil || retention.Section != "storage" || retention.UpdateMode == "" || retention.Desired != nil {
 		t.Fatalf("log.retention.ms = %+v", retention)
 	}
+	if view.DefaultLogging != (store.LogLimits{MaxAgeDays: 7, MaxFiles: 100}) || view.Desired.Logging != nil {
+		t.Errorf("log limits: default %+v, desired %+v", view.DefaultLogging, view.Desired.Logging)
+	}
+	if status, raw := a.do(http.MethodPatch, a.base, map[string]any{"logging": map[string]int{"maxAgeDays": 3, "maxFiles": 24}}, nil); status != http.StatusBadRequest ||
+		!hasProblem(decodeError(t, raw).Problems, "logging", "the agents of the nodes write them") {
+		t.Errorf("log limits of a cluster without nodes: %d %s", status, raw)
+	}
+	if status, raw := a.do(http.MethodPatch, a.base, map[string]any{"logging": "a week", "dryRun": true}, nil); status != http.StatusBadRequest ||
+		!strings.Contains(string(raw), "maxAgeDays") {
+		t.Errorf("log limits that are not an object: %d %s", status, raw)
+	}
+	if status, raw := a.do(http.MethodPatch, a.base, map[string]any{"logging": map[string]int{"maxAgeDays": 7, "maxFiles": 100}, "dryRun": true},
+		nil); status != http.StatusOK {
+		t.Errorf("the default log limits: %d %s", status, raw)
+	}
 
 	refusals := []struct {
 		name    string

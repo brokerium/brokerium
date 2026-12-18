@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
 // Command notices writes THIRD_PARTY_NOTICES: the name, version and license of every third-party
-// Go module linked into the released binaries and of every production npm package of the
-// dashboard, with the full text of their license and notice files. It also reproduces the notice
-// files at the end of NOTICE. Run it from the repository root once the dependencies of the
-// dashboard are installed, which `make notices` does:
+// Go module linked into the released binaries, of every production npm package of the dashboard
+// and of every project that the repository copied files from, with the full text of their license
+// and notice files. It also names the copied files and reproduces the notice files at the end of
+// NOTICE. Run it from the repository root once the dependencies of the dashboard are installed,
+// which `make notices` does:
 //
 //	make notices
 package main
@@ -36,20 +37,26 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := os.WriteFile("THIRD_PARTY_NOTICES", []byte(thirdPartyNotices(modules, packages)), 0o644); err != nil {
+	projects, err := copiedProjects(".")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile("THIRD_PARTY_NOTICES", []byte(thirdPartyNotices(modules, packages, projects)), 0o644); err != nil {
 		log.Fatal(err)
 	}
 	notice, err := os.ReadFile("NOTICE")
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := os.WriteFile("NOTICE", []byte(withComponentNotices(string(notice), slices.Concat(modules, packages))), 0o644); err != nil {
+	if err := os.WriteFile("NOTICE", []byte(withComponentNotices(string(notice), slices.Concat(modules, packages, projects))), 0o644); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("THIRD_PARTY_NOTICES and NOTICE: %d Go modules, %d npm packages\n", len(modules), len(packages))
+	fmt.Printf("THIRD_PARTY_NOTICES and NOTICE: %d Go modules, %d npm packages, %d project(s) with copied files\n",
+		len(modules), len(packages), len(projects))
 }
 
-// component is a third-party Go module or npm package.
+// component is a third-party Go module, npm package or project that the repository copied files
+// from.
 type component struct {
 	name, version string
 	// license is an SPDX expression.
@@ -58,6 +65,8 @@ type component struct {
 	note     string
 	licenses []text
 	notices  []text
+	// files are the files of the repository copied from the project, by their path.
+	files []string
 }
 
 // text is a license or notice file of a component, named by its path in the component.
@@ -187,32 +196,35 @@ const rule = "==================================================================
 const header = `THIRD-PARTY NOTICES
 
 Brokerium includes the third-party software listed below: the Go modules linked
-into brokerium-server, brokerium-server-enterprise and brokerium-agent, and the
-npm packages of the dashboard that brokerium-server embeds. Each entry names the
-component, its version and its license and reproduces its license and notice
-files.
+into brokerium-server, brokerium-server-enterprise and brokerium-agent, the npm
+packages of the dashboard that brokerium-server embeds, and files copied from
+other projects. Each entry names the component, its version and its license and
+reproduces its license and notice files.
 
 make notices generates this file from the dependencies of the repository.
 `
 
 // thirdPartyNotices renders THIRD_PARTY_NOTICES: an index of the components, then each component
-// with its license and notice files.
-func thirdPartyNotices(modules, packages []component) string {
+// with its copied files and its license and notice files.
+func thirdPartyNotices(modules, packages, projects []component) string {
 	var b strings.Builder
 	b.WriteString(header)
 	for _, group := range []struct {
 		title      string
 		components []component
-	}{{"Go modules", modules}, {"npm packages of the dashboard", packages}} {
+	}{{"Go modules", modules}, {"npm packages of the dashboard", packages}, {"Files copied from other projects", projects}} {
 		fmt.Fprintf(&b, "\n%s\n", group.title)
 		for _, c := range group.components {
 			fmt.Fprintf(&b, "  %s %s: %s\n", c.name, c.version, c.license)
 		}
 	}
-	for _, c := range slices.Concat(modules, packages) {
+	for _, c := range slices.Concat(modules, packages, projects) {
 		fmt.Fprintf(&b, "\n%s\n%s %s\nLicense: %s\n%s\n", rule, c.name, c.version, c.license, rule)
 		if c.note != "" {
 			fmt.Fprintf(&b, "\n%s\n", c.note)
+		}
+		if len(c.files) > 0 {
+			fmt.Fprintf(&b, "\nCopied into Brokerium:\n  %s\n", strings.Join(c.files, "\n  "))
 		}
 		for _, t := range slices.Concat(c.licenses, c.notices) {
 			fmt.Fprintf(&b, "\n-- %s --\n\n%s\n", t.name, t.body)
@@ -225,11 +237,17 @@ const noticesHeading = "Notices of third-party components"
 
 const noticesIntro = `Brokerium includes third-party components. THIRD_PARTY_NOTICES, distributed
 with this file, lists each of them with its version and license and reproduces
-its license files. The notice files of these components follow.
+its license files.
 `
 
-// withComponentNotices replaces the section of NOTICE that reproduces the notice files of the
-// components, or appends it; the text above the section stays as it is.
+const copiedIntro = `These files of Brokerium are copies of files of other projects and keep the
+licenses of these projects:
+`
+
+const noticesFollow = "The notice files of the components follow.\n"
+
+// withComponentNotices replaces the section of NOTICE that names the copied files and reproduces
+// the notice files of the components, or appends it; the text above the section stays as it is.
 func withComponentNotices(notice string, components []component) string {
 	if i := strings.Index(notice, "\n"+noticesHeading+"\n"); i >= 0 {
 		notice = notice[:i]
@@ -237,6 +255,15 @@ func withComponentNotices(notice string, components []component) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\n%s\n%s\n\n%s", strings.TrimRight(notice, "\n"), noticesHeading,
 		strings.Repeat("-", len(noticesHeading)), noticesIntro)
+	intro := "\n" + copiedIntro
+	for _, c := range components {
+		if len(c.files) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "%s\n  %s\n    from %s %s, licensed under %s\n", intro, strings.Join(c.files, "\n  "), c.name, c.version, c.license)
+		intro = ""
+	}
+	b.WriteString("\n" + noticesFollow)
 	seen := map[string]bool{}
 	for _, c := range components {
 		for _, n := range c.notices {

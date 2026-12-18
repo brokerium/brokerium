@@ -3,7 +3,8 @@
 Health shows what is broken now. **Problems** also show the settings and the placement that break
 later or hide a risk: topics whose replication factor cannot satisfy `min.insync.replicas`,
 internal topics with too few replicas, brokers without data, brokers whose settings or releases
-differ, listeners that let unauthenticated clients in, agents that stopped reporting. Each problem
+differ, listeners that let unauthenticated clients in, agents that stopped reporting, and hosts
+whose kernel, Java or Kafka installation do not suit Kafka. Each problem
 explains the risk, names the values behind it and, where Brokerium can fix it, offers an operation
 with its parameters filled in ([ADR 0023](../adr/0023-problems.md)).
 
@@ -16,8 +17,9 @@ critical, warning and info problems of every cluster.
 Brokerium evaluates the rules after every snapshot of a cluster: every 15 seconds by default
 (`BROKERIUM_SNAPSHOT_INTERVAL`), when someone opens or refreshes the cluster and while operations
 run. The rules read the snapshot with the release and the mode of every broker, the health of the
-cluster, the configurations of the brokers and the agent nodes assigned to the cluster; apart from
-`agent-not-seen` they work without agents, on KRaft and on ZooKeeper-based clusters.
+cluster, the configurations of the brokers and the agent nodes assigned to the cluster with their
+host facts; apart from `agent-not-seen` and the `host-*` rules they work without agents, on KRaft
+and on ZooKeeper-based clusters.
 
 The problems themselves are not stored. The database keeps a state for each problem: when it was
 first and last seen, who acknowledged it and until when it is muted. A problem is identified by its
@@ -54,6 +56,15 @@ Severities:
 | `listener-sasl-plain-cleartext` | warning | SASL_PLAINTEXT listeners that accept the mechanism PLAIN (`sasl.enabled.mechanisms` of the listener or the broker): passwords cross the network in clear text. | None: use SASL_SSL for PLAIN, or SCRAM. |
 | `internal-topic-settings` | warning | `offsets.topic.replication.factor` or `transaction.state.log.replication.factor` below 3, or `transaction.state.log.min.isr` below 2, on a cluster with 3 or more brokers. | None: change `server.properties` and restart the brokers one at a time. |
 | `health-<code>` | of the issue | Every current health issue of the cluster, for example `health-under_min_isr` or `health-broker_fenced`, so that the tab lists everything in one place. `mixed_versions` shows as `broker-versions-differ`. | None. |
+| `host-kafka-jars-mixed` | warning | The `libs` directory of the Kafka installation that a node runs has Kafka jars of several releases, for example `kafka-clients-3.9.0.jar` and `kafka-clients-3.9.1.jar` after a release was copied over another one. | None: delete the jars of the other releases, or install the release again into an empty directory. |
+| `host-socket-buffers-capped` | warning | `socket.send.buffer.bytes` above `net.core.wmem_max`, or `socket.receive.buffer.bytes` or `replica.socket.receive.buffer.bytes` above `net.core.rmem_max`, on the host of a broker: Linux caps the buffers silently. | None: raise the kernel limits with `sysctl`, or lower the buffers of Kafka. |
+| `host-log-dir-growing` | warning | The Kafka log directory (`LOG_DIR`) of a node gains more than 1 GiB a day, measured over at least 50 minutes of the consecutive host facts of the last hour. | None: find the logger that writes so much, and keep fewer rolled files with the [log limits](configuration.md#kafka-logs). |
+| `host-java-old` | warning | A node runs Kafka on a Java release older than the oldest one Brokerium accepts for its Kafka line (`internal/kafkacompat`): Java 11 for 3.x, whose Java 8 is deprecated since Kafka 3.0, and Java 17 for 4.x. | None: install a supported Java and restart the node. |
+| `host-kernel-old` | info | A host runs a Linux kernel older than 4.18, the kernel of Red Hat Enterprise Linux 8 and the oldest line of the distributions that still have standard support. | None: move the host to a supported release. |
+| `host-autostart-off` | warning | Kafka runs on a node whose unit `brokerium-kafka.service` is not `enabled`, so systemd does not start it when the host boots. | None: run the install command of the Nodes page on the host again, or `systemctl enable` the unit. |
+| `host-max-map-count-low` | warning, critical | The memory maps that the log segments of a broker need, estimated below, exceed 80 % of `vm.max_map_count` of its host (warning) or all of it (critical). | None: raise `vm.max_map_count`, for example to 262144. |
+| `host-swap` | warning | A host with swap and `vm.swappiness` above 1: the kernel may move the heap of Kafka to swap. | None: set `vm.swappiness` to 1 or turn swap off. |
+| `host-thp-always` | info | Transparent huge pages are `always` on the host: compaction of memory for huge pages stalls the JVM now and then. | None: set them to `madvise` or `never`. |
 
 Notes on the rules:
 
@@ -76,6 +87,20 @@ Notes on the rules:
 - `broker-versions-differ` compares the releases that the agents report or, without agents, that
   Brokerium estimates from the protocol versions of the brokers; estimates such as `3.4 to 3.5`
   that overlap count as one release.
+- The `host-*` rules read the host facts that agents from 0.5.0 report about every five minutes
+  (see [the facts](install.md#agents-on-virtual-machines-and-bare-metal)), and only facts of the
+  last hour. Nodes of older agents,
+  of other clusters, adopted nodes for `host-autostart-off`, and facts the agent could not read
+  (unknown kernel settings, no Kafka process, no log directory) give no finding.
+- `host-log-dir-growing` adds up what the log directory gained between consecutive host facts, so
+  the rollovers that delete files do not hide the growth. The server keeps the facts of the last
+  hour in memory: after a restart of the server the rule needs 50 minutes of facts again.
+- `host-max-map-count-low` estimates two memory maps per log segment, its offset index and its time
+  index, and the segments of a replica as its size divided by `segment.bytes` of its topic (1 GiB
+  by default), at least one per replica. Segments that roll by time (`segment.ms`) make more of
+  them, so the estimate is a lower bound; the JVM needs some thousand maps of its own on top.
+- `host-java-old` compares the Java release that runs Kafka with the oldest one that Brokerium
+  accepts for its line; newer Java releases that the documentation of the line does not list pass.
 - Kafka shows `allow.everyone.if.no.acl.found` and `super.users` as sensitive, without their
   values. When Brokerium connects to a cluster over PLAINTEXT without credentials, it is
   `User:ANONYMOUS` like every client of a PLAINTEXT listener, and reading the broker configurations

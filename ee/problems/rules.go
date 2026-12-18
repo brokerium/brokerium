@@ -27,7 +27,9 @@ type Input struct {
 	BrokerConfigs map[int32][]kafka.ConfigEntry
 	// Nodes are the agent nodes assigned to the cluster.
 	Nodes []*store.Node
-	Now   time.Time
+	// HostSamples are the consecutive host facts of the nodes, oldest first, by node id.
+	HostSamples map[string][]HostSample
+	Now         time.Time
 }
 
 // Thresholds of the rules, documented in docs/guide/problems.md.
@@ -62,7 +64,8 @@ type rule func(in *Input, add func(Finding))
 
 var rules = []rule{topicReplication, consumerOffsetsPartitions, brokersWithoutReplicas, replicaSkew, dataSkew,
 	agentsNotSeen, brokerConfigsDiffer, brokerVersionsDiffer, metadataVersionBehind, interBrokerProtocolBehind,
-	plaintextOpen, saslPlainCleartext, internalTopicSettings, healthIssues}
+	plaintextOpen, saslPlainCleartext, internalTopicSettings, healthIssues, hostKafkaJarsMixed, hostSocketBuffersCapped,
+	hostLogDirGrowing, hostJavaOld, hostKernelOld, hostAutostartOff, hostMaxMapCountLow, hostSwap, hostTHPAlways}
 
 // Evaluate runs the rules on the input and returns the findings, the most severe first.
 func Evaluate(in *Input) []Finding {

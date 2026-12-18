@@ -19,6 +19,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/brokerium/brokerium/ee/brokerdefaults"
+	"github.com/brokerium/brokerium/internal/agentcaps"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/kafkaconfig"
 	"github.com/brokerium/brokerium/internal/nodes"
@@ -49,7 +50,14 @@ const (
 	KindStatic = "static"
 	// KindHeap is the heap of brokers or controllers, which takes effect when they restart.
 	KindHeap = "heap"
+	// KindLogging is a limit of the Kafka logs. log4j2 of Kafka 4 reads it when Kafka starts; the
+	// agent deletes the rolled files of Kafka 3 itself, with the limits it was sent last.
+	KindLogging = "logging"
 )
+
+// loggingNote says how a change of the limits of the Kafka logs applies.
+const loggingNote = "nodes on Kafka 4 restart, because log4j2 reads the limits when Kafka starts; the agents of nodes on " +
+	"Kafka 3 delete the rolled files themselves and apply the limits without a restart"
 
 // Change is one difference between the configuration to apply and the cluster in a plan.
 type Change struct {
@@ -135,6 +143,11 @@ type diff struct {
 	write bool
 	// save is set when the configuration to apply differs from the stored one.
 	save bool
+	// logging is set when the limits of the Kafka logs change; logRestart are the ids of the nodes
+	// that restart for them and logWrite the nodes that only get their configuration written.
+	logging    bool
+	logRestart []int32
+	logWrite   []*store.Node
 	// offline are the brokers whose own values change while they do not serve.
 	offline  []int32
 	warnings []string
@@ -156,7 +169,8 @@ func (d *diff) broker(id int32) *alteration {
 func compute(in input) diff {
 	d := diff{brokers: map[int32]*alteration{}}
 	d.save = !maps.Equal(in.desired.Cluster, in.stored.Cluster) || !sameBrokers(in.desired.Brokers, in.stored.Brokers) ||
-		!sameHeap(in.desired.BrokerHeap, in.settingsHeaps[0]) || !sameHeap(in.desired.ControllerHeap, in.settingsHeaps[1])
+		!sameHeap(in.desired.BrokerHeap, in.settingsHeaps[0]) || !sameHeap(in.desired.ControllerHeap, in.settingsHeaps[1]) ||
+		!sameLogging(in.desired.Logging, in.stored.Logging)
 	for _, name := range union(in.desired.Cluster, in.stored.Cluster) {
 		key, known := in.catalog.Key(kafkaconfig.Broker, name)
 		want, set := in.desired.Cluster[name]
@@ -238,8 +252,49 @@ func compute(in input) diff {
 		}
 	}
 	d.heapChanges(in)
+	d.loggingChanges(in)
 	d.warnings = append(d.warnings, in.foreignValues()...)
 	return d
+}
+
+// loggingChanges compares the limits of the Kafka logs to apply with the stored ones.
+func (d *diff) loggingChanges(in input) {
+	from, to := nodes.LogLimits(in.stored), nodes.LogLimits(&store.KafkaConfiguration{Logging: in.desired.Logging})
+	if !in.managed || from == to {
+		return
+	}
+	d.logging = true
+	if from.MaxAgeDays != to.MaxAgeDays {
+		d.changes = append(d.changes, Change{Key: "logging.maxAgeDays", From: strconv.Itoa(int(from.MaxAgeDays)),
+			To: strconv.Itoa(int(to.MaxAgeDays)), Kind: KindLogging, Note: loggingNote})
+	}
+	if from.MaxFiles != to.MaxFiles {
+		d.changes = append(d.changes, Change{Key: "logging.maxFiles", From: strconv.Itoa(int(from.MaxFiles)),
+			To: strconv.Itoa(int(to.MaxFiles)), Kind: KindLogging, Note: loggingNote})
+	}
+}
+
+// splitLogging sorts the nodes for a change of the limits of the Kafka logs: nodes on Kafka 4
+// restart, nodes on Kafka 3 only get their configuration written, and agents before 0.5.0 keep
+// the logging configuration of their release.
+func (d *diff) splitLogging(c *store.Cluster, rendered []*store.Node) {
+	if !d.logging {
+		return
+	}
+	for _, n := range rendered {
+		switch {
+		case nodes.RequireCapability(n, agentcaps.Logging) != nil:
+			d.warnings = append(d.warnings, n.Name+" runs an agent before 0.5.0, which keeps the logging configuration of the Kafka release")
+		case nodes.LogLimitsNeedRestart(c, n):
+			d.logRestart = append(d.logRestart, *n.KafkaNodeID)
+		default:
+			d.logWrite = append(d.logWrite, n)
+		}
+	}
+}
+
+func sameLogging(a, b *store.LogLimits) bool {
+	return nodes.LogLimits(&store.KafkaConfiguration{Logging: a}) == nodes.LogLimits(&store.KafkaConfiguration{Logging: b})
 }
 
 // alreadyRuns notes a static value that the configuration now sets while the brokers already run it.
@@ -484,6 +539,7 @@ func (s *Service) planApply(ctx context.Context, p *ops.Planner, raw json.RawMes
 		desired = *params.Configuration
 	}
 	chk := newChecker(c, cat, p.View, staticErr)
+	chk.logging = stored.Logging
 	desired, problems := chk.check(desired)
 	if len(problems) > 0 {
 		return nil, &InvalidError{Problems: problems}
@@ -497,6 +553,7 @@ func (s *Service) planApply(ctx context.Context, p *ops.Planner, raw json.RawMes
 	in := input{provider: c.Provider, catalog: cat, managed: staticErr == nil, defaults: nodes.Defaults(c), stored: stored,
 		desired: desired, settingsHeaps: chk.heaps, heaps: [2]string{brokerHeap, controllerHeap}, state: st, alive: alive}
 	d := compute(in)
+	d.splitLogging(c, rendered)
 	if len(d.offline) > 0 {
 		return nil, fmt.Errorf("broker(s) %v do not serve: the values of single brokers change only while they serve", d.offline)
 	}
@@ -548,12 +605,13 @@ func (d diff) steps(p *ops.Planner, stored *store.KafkaConfiguration, desired De
 	}
 	var restarted []*store.Node
 	switch {
-	case d.restart || d.restartBrokers || d.restartControllers:
+	case d.restart || d.restartBrokers || d.restartControllers || len(d.logRestart) > 0:
 		var only []int32
 		if !d.restart {
 			for _, n := range rendered {
 				broker := n.Role == nodes.RoleBroker || n.Role == nodes.RoleCombined
-				if (d.restartBrokers && broker) || (d.restartControllers && n.Role == nodes.RoleController) {
+				if (d.restartBrokers && broker) || (d.restartControllers && n.Role == nodes.RoleController) ||
+					slices.Contains(d.logRestart, *n.KafkaNodeID) {
 					only = append(only, *n.KafkaNodeID)
 				}
 			}
@@ -563,7 +621,14 @@ func (d diff) steps(p *ops.Planner, stored *store.KafkaConfiguration, desired De
 			return nil, nil, err
 		}
 		steps, restarted = append(steps, restart...), nodesRestarted
-	case d.write:
+		var write []*store.Node
+		for _, n := range d.logWrite {
+			if !slices.Contains(restarted, n) {
+				write = append(write, n)
+			}
+		}
+		steps = append(steps, nodes.WriteConfiguration(p, write)...)
+	case d.write || d.logging:
 		steps = append(steps, nodes.WriteConfiguration(p, rendered)...)
 	}
 	if len(steps) == 1 {
@@ -585,8 +650,19 @@ func (d diff) summary(restarted []*store.Node) string {
 	if n := counts[KindDynamic]; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d dynamic change(s) without a restart", n))
 	}
-	if n := counts[KindStatic] + counts[KindHeap]; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d static change(s) with a rolling restart of %d node(s)", n, len(restarted)))
+	static, logs := counts[KindStatic]+counts[KindHeap], counts[KindLogging]
+	var restartFor []string
+	if static > 0 {
+		restartFor = append(restartFor, fmt.Sprintf("%d static change(s)", static))
+	}
+	if logs > 0 && len(restarted) > 0 {
+		restartFor = append(restartFor, fmt.Sprintf("%d change(s) of the log limits", logs))
+	}
+	if len(restartFor) > 0 {
+		parts = append(parts, fmt.Sprintf("%s with a rolling restart of %d node(s)", strings.Join(restartFor, " and "), len(restarted)))
+	}
+	if logs > 0 && len(restarted) == 0 {
+		parts = append(parts, fmt.Sprintf("%d change(s) of the log limits, which the agents apply without a restart", logs))
 	}
 	switch {
 	case len(parts) > 0:
@@ -635,7 +711,12 @@ func settingsHeaps(c *store.Cluster) [2]string {
 // storedDesired is the stored configuration of a cluster with the heaps of its settings.
 func storedDesired(cfg *store.KafkaConfiguration, c *store.Cluster) Desired {
 	heaps := settingsHeaps(c)
-	return Desired{Cluster: maps.Clone(cfg.Cluster), Brokers: cloneBrokers(cfg.Brokers), BrokerHeap: heaps[0], ControllerHeap: heaps[1]}
+	d := Desired{Cluster: maps.Clone(cfg.Cluster), Brokers: cloneBrokers(cfg.Brokers), BrokerHeap: heaps[0], ControllerHeap: heaps[1]}
+	if cfg.Logging != nil {
+		l := *cfg.Logging
+		d.Logging = &l
+	}
+	return d
 }
 
 func cloneBrokers(m map[int32]map[string]string) map[int32]map[string]string {

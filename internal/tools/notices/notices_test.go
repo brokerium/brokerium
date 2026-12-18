@@ -258,6 +258,7 @@ func TestWithComponentNotices(t *testing.T) {
 	}
 	first := withComponentNotices(own, components)
 	want := own + "\n" + noticesHeading + "\n" + strings.Repeat("-", len(noticesHeading)) + "\n\n" + noticesIntro +
+		"\n" + noticesFollow +
 		"\n-- example.com/a: NOTICE --\n\nA\nCopyright A\n" +
 		"\n-- b: NOTICE.txt --\n\nB\n"
 	if first != want {
@@ -268,6 +269,91 @@ func TestWithComponentNotices(t *testing.T) {
 	}
 	if got := withComponentNotices(first, components[3:]); strings.Contains(got, "Copyright A") || !strings.HasPrefix(got, own) {
 		t.Errorf("the section is not replaced:\n%s", got)
+	}
+
+	projects := []component{
+		{name: "example.com/p", version: "1.0.0", license: "Apache-2.0", files: []string{"x/a.yml", "x/b.yml"},
+			notices: []text{{name: "x/NOTICE", body: "P\nCopyright P"}}},
+		{name: "example.com/q", version: "2.0.0", license: "MIT", files: []string{"y/c.yml"}},
+	}
+	got := withComponentNotices(first, slices.Concat(components, projects))
+	want = own + "\n" + noticesHeading + "\n" + strings.Repeat("-", len(noticesHeading)) + "\n\n" + noticesIntro +
+		"\n" + copiedIntro +
+		"\n  x/a.yml\n  x/b.yml\n    from example.com/p 1.0.0, licensed under Apache-2.0\n" +
+		"\n  y/c.yml\n    from example.com/q 2.0.0, licensed under MIT\n" +
+		"\n" + noticesFollow +
+		"\n-- example.com/a: NOTICE --\n\nA\nCopyright A\n" +
+		"\n-- b: NOTICE.txt --\n\nB\n" +
+		"\n-- example.com/p: x/NOTICE --\n\nP\nCopyright P\n"
+	if got != want {
+		t.Errorf("NOTICE with copied files =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestCopiedComponent(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		files   map[string]string
+		want    []string
+		wantErr string
+	}{
+		{name: "copies with the license of their project", files: map[string]string{
+			"third/LICENSE": standardText(t, "MIT"),
+			"third/NOTICE":  "Example\nCopyright 2026 Example Authors\n",
+			"third/b.yml":   "# SPDX-License-Identifier: MIT\n# Copyright 2026 Example Authors\nb: 1\n",
+			"third/a.yml":   "# SPDX-License-Identifier: MIT\na: 1\n",
+		}, want: []string{"third/a.yml", "third/b.yml"}},
+		{name: "a copy without an SPDX header", files: map[string]string{
+			"third/LICENSE": standardText(t, "MIT"),
+			"third/a.yml":   "a: 1\n",
+		}, wantErr: "third/a.yml is a file of example.com/p 1.0.0 and must carry SPDX-License-Identifier: MIT"},
+		{name: "a copy under the license of Brokerium", files: map[string]string{
+			"third/LICENSE": standardText(t, "MIT"),
+			"third/a.yml":   "# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0\na: 1\n",
+		}, wantErr: "must carry SPDX-License-Identifier: MIT"},
+		{name: "no license file", files: map[string]string{
+			"third/a.yml": "# SPDX-License-Identifier: MIT\na: 1\n",
+		}, wantErr: "third has no license file of the project"},
+		{name: "no copies", files: map[string]string{
+			"third/LICENSE": standardText(t, "MIT"),
+		}, wantErr: "third has no files of the project"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFiles(t, root, tt.files)
+			c, err := copiedComponent("example.com/p", "1.0.0", root, "third")
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(c.files, tt.want) {
+				t.Errorf("files = %v, want %v", c.files, tt.want)
+			}
+			if got, want := names(c.licenses), []string{"third/LICENSE"}; !slices.Equal(got, want) {
+				t.Errorf("licenses = %v, want %v", got, want)
+			}
+			if got, want := names(c.notices), []string{"third/NOTICE"}; !slices.Equal(got, want) {
+				t.Errorf("notices = %v, want %v", got, want)
+			}
+			if c.license != "MIT" {
+				t.Errorf("license = %q", c.license)
+			}
+		})
+	}
+}
+
+func TestCopiedProjectsOfTheRepository(t *testing.T) {
+	t.Parallel()
+	if _, err := copiedProjects(filepath.Join("..", "..", "..")); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -282,16 +368,23 @@ func TestThirdPartyNotices(t *testing.T) {
 		name: "p", version: "2.0.0", license: "ISC", note: "A note.",
 		licenses: []text{{name: "ISC (standard text)", body: "ISC text"}},
 	}}
-	got := thirdPartyNotices(modules, packages)
+	projects := []component{{
+		name: "example.com/c", version: "3.0.0", license: "Apache-2.0", files: []string{"x/a.yml", "x/b.yml"},
+		licenses: []text{{name: "x/LICENSE", body: "Apache text"}},
+	}}
+	got := thirdPartyNotices(modules, packages, projects)
 	order := []string{
 		header,
 		"\nGo modules\n  example.com/m v1.0.0: MIT\n",
 		"\nnpm packages of the dashboard\n  p 2.0.0: ISC\n",
+		"\nFiles copied from other projects\n  example.com/c 3.0.0: Apache-2.0\n",
 		"\n" + rule + "\nexample.com/m v1.0.0\nLicense: MIT\n" + rule + "\n",
 		"\n-- LICENSE --\n\nMIT text\n",
 		"\n-- NOTICE --\n\nNotice text\n",
 		"\n" + rule + "\np 2.0.0\nLicense: ISC\n" + rule + "\n\nA note.\n",
 		"\n-- ISC (standard text) --\n\nISC text\n",
+		"\n" + rule + "\nexample.com/c 3.0.0\nLicense: Apache-2.0\n" + rule + "\n\nCopied into Brokerium:\n  x/a.yml\n  x/b.yml\n",
+		"\n-- x/LICENSE --\n\nApache text\n",
 	}
 	rest := got
 	for _, part := range order {

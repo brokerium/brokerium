@@ -22,6 +22,7 @@ import {
 import { MONITORING } from '../features';
 import { RANGES, SECTIONS } from './chart';
 import { CurrentValues } from './CurrentValues';
+import { ExporterCard } from './ExporterCard';
 import { PanelCard } from './PanelCard';
 import { SelectorModal } from './SelectorModal';
 
@@ -142,10 +143,12 @@ export default function MonitoringTab() {
   const charts = m.source.configured && !m.source.error && selector.effective !== '';
   const nothingMatches = profile !== null && !profile.error && profile.brokers === 0 && !profile.exporter;
   const panels = m.panels.filter((p) => p.section === section);
+  const managed = cluster.provider === 'agent' || cluster.provider === 'docker';
 
   return (
     <Stack gap="md">
       <Notices monitoring={m} isAdmin={isAdmin} />
+      {m.exporter && (managed || m.exporter.installed) && <ExporterCard exporter={m.exporter} />}
       {charts && (
         <Paper withBorder radius="md" p="sm">
           <Group justify="space-between" gap="sm">
@@ -163,7 +166,8 @@ export default function MonitoringTab() {
             </Group>
           </Group>
           <Text size="xs" c="dimmed" mt="xs" style={{ wordBreak: 'break-all' }}>
-            {selector.custom ? 'Custom selector' : 'Default selector'} <Code>{selector.effective}</Code>
+            {selector.custom ? 'Custom selector' : selector.installed ? 'Default selector of the installed exporters' : 'Default selector'}{' '}
+            <Code>{selector.effective}</Code>
           </Text>
         </Paper>
       )}

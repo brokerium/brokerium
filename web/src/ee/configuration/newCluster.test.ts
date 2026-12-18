@@ -28,7 +28,7 @@ const catalog = {
 };
 
 function form(cluster: Record<string, string>, brokerHeap = { xms: '', xmx: '' }): ConfigurationForm {
-  return { ...formFromDesired({ cluster, brokers: {}, brokerHeap: '', controllerHeap: '' }), brokerHeap };
+  return { ...formFromDesired({ cluster, brokers: {}, brokerHeap: '', controllerHeap: '', logging: null }), brokerHeap };
 }
 
 describe('cluster id', () => {
