@@ -104,6 +104,17 @@ export function directoryRows(status: NodeStatus): DetailRow[] {
   return rows;
 }
 
+/** The Kafka data and metadata directories that the agent of a node reports, one line each. */
+export function reportedDirs(status: NodeStatus): string[] {
+  const paths = status.paths;
+  if (!paths) return status.kafkaDataDir ? [`data directory: ${status.kafkaDataDir}`] : [];
+  const lines = [
+    paths.dataDirs.length > 1 ? `data directories: ${paths.dataDirs.join(', ')}` : `data directory: ${paths.dataDirs.join('')}`,
+  ];
+  if (paths.metadataDir && !paths.dataDirs.includes(paths.metadataDir)) lines.push(`metadata directory: ${paths.metadataDir}`);
+  return lines;
+}
+
 /**
  * Why a node cannot be removed yet, or null. Brokers and controllers are decommissioned first;
  * the server removes a combined node, which Brokerium does not decommission, once it left its

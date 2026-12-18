@@ -319,3 +319,65 @@ func TestRestartAndWriteSteps(t *testing.T) {
 		t.Errorf("writes %v, want %v", names, want)
 	}
 }
+
+func TestManagedBroker(t *testing.T) {
+	t.Parallel()
+	nodes := []*store.Node{
+		host("c-1", "ctl-1", runs("c1", RoleController, 1)),
+		host("b-101", "kafka-1", runs("c1", RoleBroker, 101)),
+		host("x-102", "kafka-2", runs("c1", RoleCombined, 102)),
+		host("b-103", "kafka-3", runs("c1", RoleBroker, 103), status(`{"adopted":true}`)),
+	}
+	tests := []struct {
+		name     string
+		provider string
+		id       int32
+		want     string
+		err      string
+	}{
+		{"a broker", store.ProviderAgent, 101, "kafka-1", ""},
+		{"a combined node", store.ProviderDocker, 102, "kafka-2", ""},
+		{"a controller", store.ProviderAgent, 1, "", "broker 1 does not run on a node of Brokerium"},
+		{"an adopted node", store.ProviderAgent, 103, "", "kafka-3 keeps the server.properties of its operator"},
+		{"an external cluster", store.ProviderExternal, 101, "", "do not run on nodes of Brokerium"},
+	}
+	for _, tt := range tests {
+		n, err := ManagedBroker(&store.Cluster{Provider: tt.provider}, nodes, tt.id)
+		switch {
+		case tt.err != "" && (err == nil || !strings.Contains(err.Error(), tt.err)):
+			t.Errorf("%s: %v, want %q", tt.name, err, tt.err)
+		case tt.err == "" && (err != nil || n.Name != tt.want):
+			t.Errorf("%s: %v %v, want %s", tt.name, n, err, tt.want)
+		}
+	}
+}
+
+func TestLogDirSteps(t *testing.T) {
+	t.Parallel()
+	c := agentCluster()
+	nodes := runningFleet().managed(c.ID).nodes
+	p := plannerFor(c, runningSnapshot())
+	var broker *store.Node
+	for _, n := range nodes {
+		if n.Name == "kafka-1" {
+			broker = n
+		}
+	}
+	kinds := func(steps []ops.StepSpec) []string {
+		var out []string
+		for _, s := range steps {
+			out = append(out, s.Kind)
+		}
+		return out
+	}
+	steps := LogDirSteps(p, broker, true)
+	if got, want := kinds(steps), []string{KindConfigure, KindFormat, KindRestart, ops.KindHealthGate}; !slices.Equal(got, want) {
+		t.Fatalf("steps %v, want %v", got, want)
+	}
+	if a := steps[1].Args.(NodeArgs); a.Mode != "join" || a.Node == "" || a.NodeID != 101 {
+		t.Errorf("format arguments %+v", a)
+	}
+	if got, want := kinds(LogDirSteps(p, broker, false)), []string{KindRestart, ops.KindHealthGate}; !slices.Equal(got, want) {
+		t.Errorf("steps without new directories %v, want %v", got, want)
+	}
+}

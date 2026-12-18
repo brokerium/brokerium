@@ -23,7 +23,8 @@ LABEL org.opencontainers.image.title="brokerium-agent (lab node)" \
       org.opencontainers.image.source="https://github.com/brokerium/brokerium" \
       org.opencontainers.image.licenses="LicenseRef-PolyForm-Shield-1.0.0 AND Apache-2.0"
 USER root
-RUN mkdir -p /var/lib/brokerium-agent /opt/brokerium/kafka && chown -R appuser:appuser /var/lib/brokerium-agent /opt/brokerium /var/lib/kafka
+RUN mkdir -p /var/lib/brokerium-agent /opt/brokerium/kafka /var/lib/kafka/data-2 && \
+    chown -R appuser:appuser /var/lib/brokerium-agent /opt/brokerium /var/lib/kafka
 COPY --from=build /out/brokerium-agent /usr/local/bin/brokerium-agent
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES /licenses/
 USER appuser

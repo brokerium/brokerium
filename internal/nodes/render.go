@@ -49,6 +49,10 @@ const unrecordedKafkaVersion = "4.3.1"
 // theirs.
 const defaultDataDir = "/var/lib/kafka/data"
 
+// dockerSecondDataDir is the second data volume of Docker nodes, which their agents report and
+// log.dirs leaves out until move-log-dirs adds it.
+const dockerSecondDataDir = "/var/lib/kafka/data-2"
+
 // Settings of a cluster whose nodes Brokerium manages, stored in clusters.settings.
 type Settings struct {
 	KafkaVersion      string   `json:"kafkaVersion"`
@@ -327,25 +331,45 @@ type nodeDirs struct {
 // defaultDirs are the directories of Docker nodes and of agents that report none.
 var defaultDirs = nodeDirs{data: []string{defaultDataDir}}
 
+// ReportedPaths are the Kafka directories that the agent of node n reports; false for agents
+// before 0.5.0.
+func ReportedPaths(n *store.Node) (agentcfg.HostPaths, bool) {
+	var st struct {
+		Paths *agentcfg.HostPaths `json:"paths"`
+	}
+	if json.Unmarshal(n.Status, &st) != nil || st.Paths == nil {
+		return agentcfg.HostPaths{}, false
+	}
+	return *st.Paths, true
+}
+
 // dirsOf returns the directories of node n from what its agent reports: all of them from agents
 // from 0.5.0, the data directory from agents from 0.3.2, else defaultDirs. Docker nodes keep their
-// data volume at defaultDataDir.
+// data volume at defaultDataDir. log.dirs lists the data directories that move-log-dirs chose
+// among the reported ones when it chose some.
 func dirsOf(docker bool, n *store.Node) (nodeDirs, error) {
 	var st struct {
 		KafkaDataDir string `json:"kafkaDataDir"`
-		Paths        *struct {
-			DataDirs    []string `json:"dataDirs"`
-			MetadataDir string   `json:"metadataDir"`
-			LogDir      string   `json:"logDir"`
-		} `json:"paths"`
 	}
-	if docker || json.Unmarshal(n.Status, &st) != nil {
-		return defaultDirs, nil
-	}
+	reported, hasPaths := ReportedPaths(n)
 	d := nodeDirs{}
 	switch {
-	case st.Paths != nil && len(st.Paths.DataDirs) > 0:
-		d = nodeDirs{data: st.Paths.DataDirs, metadata: st.Paths.MetadataDir, logs: st.Paths.LogDir}
+	case len(n.LogDirs) > 0:
+		for _, dir := range n.LogDirs {
+			if !slices.Contains(reported.DataDirs, dir) {
+				return nodeDirs{}, fmt.Errorf("log.dirs of %s lists %s, which its agent no longer reports as a data directory: "+
+					"give the host that directory again (BROKERIUM_AGENT_KAFKA_DATA_DIRS of the install script) or move the replicas off it",
+					n.Name, dir)
+			}
+		}
+		d.data = slices.Clone(n.LogDirs)
+		if !docker {
+			d.metadata, d.logs = reported.MetadataDir, reported.LogDir
+		}
+	case docker || json.Unmarshal(n.Status, &st) != nil:
+		return defaultDirs, nil
+	case hasPaths && len(reported.DataDirs) > 0:
+		d = nodeDirs{data: reported.DataDirs, metadata: reported.MetadataDir, logs: reported.LogDir}
 	case st.KafkaDataDir != "":
 		d.data = []string{st.KafkaDataDir}
 	default:

@@ -106,7 +106,14 @@ own choice.
   reports them (`paths`, field 16) with the disk use of every data and metadata directory
   (`directories`, field 17), formats and wipes all of them, and the server renders `log.dirs`,
   `metadata.log.dir` and `LOG_DIR` from what it reports. Nodes whose agents report nothing keep
-  the defaults.
+  the defaults. `log.dirs` lists every reported data directory unless `move-log-dirs` chose some
+  of them, which the node keeps (`nodes.log_dirs`, migration 0012): the operation adds reported
+  directories, formats them and restarts the broker, moves its replicas between its directories
+  with AlterReplicaLogDirs and retires directories with a second restart, behind health gates. It
+  needs KRaft, Kafka 3.8.0 and `metadata.version` 3.7-IV2 (JBOD with KRaft, KIP-858). A host gets
+  another directory from the install script run again, which keeps the identity and the token of
+  the earlier install, so the plan shows a command without a token and waits for the agent to
+  report the directory; Docker nodes have a second data volume, `/var/lib/kafka/data-2`, for it.
 - **The exporter in WriteConfig.** Every `WriteConfig` of a node renders `kafka_opts` from the
   exporter of its cluster ([ADR 0024](0024-monitoring-through-prometheus.md)): it installs the
   artifact and writes the profile `jmx-exporter.yaml` first when the node does not report them,
@@ -115,7 +122,9 @@ own choice.
   sealed payloads, files and artifacts are used by the Enterprise features `security` and
   `monitoring`; the checks on host facts belong to `problems`: duplicate Kafka jars, socket buffers
   above the kernel limits, growing log directories, old Java and kernels, autostart off,
-  `vm.max_map_count` below the segments, swap and transparent huge pages.
+  `vm.max_map_count` below the segments, swap and transparent huge pages. The variables of the
+  install script are Community; choosing the directories of a host in the dashboard and through
+  join tokens (`paths`, checked like the script) and `move-log-dirs` belong to `configuration`.
 
 ## Consequences
 

@@ -74,7 +74,8 @@ const installTemplate = `#!/bin/sh
 # given; on a host whose agent runs as root it moves the agent to its own account. A running
 # Kafka keeps running.
 #
-#   BROKERIUM_AGENT_SERVER, BROKERIUM_AGENT_TOKEN  required (Nodes page of the dashboard)
+#   BROKERIUM_AGENT_SERVER, BROKERIUM_AGENT_TOKEN  required (Nodes page of the dashboard); running
+#                                                  again keeps the token of the earlier install
 #   BROKERIUM_AGENT_VERSION                        release tag, default: latest
 #   BROKERIUM_AGENT_URL                            download URL of the binary (air-gapped installs)
 #   BROKERIUM_AGENT_SHA256                         expected SHA-256 of that binary
@@ -100,7 +101,6 @@ const installTemplate = `#!/bin/sh
 #   BROKERIUM_AGENT_CA_FILE                        PEM file of extra CAs to verify the proxy with
 set -eu
 : "${BROKERIUM_AGENT_SERVER:?set BROKERIUM_AGENT_SERVER}"
-: "${BROKERIUM_AGENT_TOKEN:?set BROKERIUM_AGENT_TOKEN}"
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
 [ -z "${BROKERIUM_AGENT_CA_FILE:-}" ] || [ -r "$BROKERIUM_AGENT_CA_FILE" ] ||
   { echo "BROKERIUM_AGENT_CA_FILE $BROKERIUM_AGENT_CA_FILE is not readable" >&2; exit 1; }
@@ -118,6 +118,9 @@ ENV_FILE={{.EnvFile}}
 previous() {
   [ ! -f "$ENV_FILE" ] || sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
 }
+# An enrolled agent keeps its identity, so changing the directories of a host needs no new token.
+BROKERIUM_AGENT_TOKEN="${BROKERIUM_AGENT_TOKEN:-$(previous BROKERIUM_AGENT_TOKEN)}"
+[ -n "$BROKERIUM_AGENT_TOKEN" ] || { echo "set BROKERIUM_AGENT_TOKEN" >&2; exit 1; }
 # Directories keep the settings of an earlier install unless they are given; an empty
 # BROKERIUM_AGENT_KAFKA_METADATA_DIR drops the metadata directory.
 if [ -n "${BROKERIUM_AGENT_KAFKA_DATA_DIRS:-}" ] && [ -n "${BROKERIUM_AGENT_KAFKA_DATA_DIR:-}" ]; then

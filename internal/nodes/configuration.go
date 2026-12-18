@@ -271,6 +271,43 @@ func RollingRestart(p *ops.Planner, nodes []*store.Node, only []int32) ([]ops.St
 	return restartSteps(p, classify(nodes), restartParams{NodeIDs: only})
 }
 
+// ManagedBroker returns the node of a cluster that runs broker id and whose server.properties
+// Brokerium writes.
+func ManagedBroker(c *store.Cluster, list []*store.Node, id int32) (*store.Node, error) {
+	if c.Provider != store.ProviderDocker && c.Provider != store.ProviderAgent {
+		return nil, errors.New("the brokers of this cluster do not run on nodes of Brokerium, which writes their server.properties")
+	}
+	for _, n := range list {
+		if n.KafkaNodeID == nil || *n.KafkaNodeID != id || !runsBroker(n.Role) {
+			continue
+		}
+		if adopted(n) {
+			return nil, fmt.Errorf("%s keeps the server.properties of its operator (adopted node)", n.Name)
+		}
+		return n, nil
+	}
+	return nil, fmt.Errorf("broker %d does not run on a node of Brokerium", id)
+}
+
+// LogDirSteps plan restarting broker node n with the data directories of its record behind a
+// health gate. With format, the server.properties of the node is written first and the data
+// directories that are new are formatted, which Kafka needs before it starts with them.
+func LogDirSteps(p *ops.Planner, n *store.Node, format bool) []ops.StepSpec {
+	a := nodeArgs(p.Cluster, n)
+	a.Rack = rackOf(p, n)
+	var steps []ops.StepSpec
+	if format {
+		f := a
+		f.Mode = "join"
+		steps = append(steps,
+			ops.StepSpec{Name: "Write the configuration of " + n.Name, Kind: KindConfigure, Args: a},
+			ops.StepSpec{Name: "Format the new data directories of " + n.Name, Kind: KindFormat, Args: f})
+	}
+	return append(steps,
+		ops.StepSpec{Name: "Restart " + n.Name, Kind: KindRestart, Args: a},
+		ops.StepSpec{Name: "Check health after " + n.Name, Kind: ops.KindHealthGate, Args: ops.HealthGateArgs{}})
+}
+
 // WriteConfiguration plans writing the server.properties of nodes again without restarting them,
 // in the order of rolling restarts; the nodes read the file when they start next.
 func WriteConfiguration(p *ops.Planner, nodes []*store.Node) []ops.StepSpec {
