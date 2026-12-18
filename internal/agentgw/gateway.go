@@ -25,6 +25,8 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/brokerium/brokerium/internal/agentcaps"
+	"github.com/brokerium/brokerium/internal/agentseal"
 	"github.com/brokerium/brokerium/internal/auth"
 	"github.com/brokerium/brokerium/internal/secrets"
 	"github.com/brokerium/brokerium/internal/store"
@@ -382,24 +384,17 @@ func (g *Gateway) handle(ctx context.Context, s *session, in *agentv1.AgentMessa
 	}
 }
 
-// Limits of what the server keeps from a hello: capabilities are short names, and a seal key has
-// the size of an X25519 key.
-const (
-	maxCapabilities  = 32
-	maxCapabilityLen = 64
-	sealKeySize      = 32
-)
-
-// HelloRecord returns what the server keeps from the hello of an agent: its version, its
-// capabilities and its seal key. Agents before 0.5.0 announce no capabilities and no key.
+// HelloRecord returns what the server keeps from the hello of an agent: its version, the
+// capabilities this server knows and its seal key. Agents before 0.5.0 announce no capabilities
+// and no key; capabilities of later agents count once the server knows them.
 func HelloRecord(h *agentv1.Hello) (version string, capabilities []string, sealKey []byte) {
 	capabilities = []string{}
 	for _, c := range h.GetCapabilities() {
-		if len(capabilities) < maxCapabilities && c != "" && len(c) <= maxCapabilityLen && !slices.Contains(capabilities, c) {
+		if agentcaps.Since(c) != "" && !slices.Contains(capabilities, c) {
 			capabilities = append(capabilities, c)
 		}
 	}
-	if k := h.GetSealPublicKey(); len(k) == sealKeySize {
+	if k := h.GetSealPublicKey(); len(k) == agentseal.KeySize {
 		sealKey = k
 	}
 	return h.GetAgentVersion(), capabilities, sealKey

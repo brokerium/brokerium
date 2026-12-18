@@ -102,8 +102,10 @@ func TestHelloRecord(t *testing.T) {
 		{"an agent before 0.5.0", &agentv1.Hello{AgentVersion: "0.3.2"}, []string{}, false},
 		{"an agent from 0.5.0", &agentv1.Hello{AgentVersion: "0.5.0", Capabilities: []string{"sealed-files", "paths"}, SealPublicKey: key},
 			[]string{"sealed-files", "paths"}, true},
-		{"a short key and odd capabilities", &agentv1.Hello{AgentVersion: "0.5.0",
-			Capabilities: []string{"paths", "paths", "", strings.Repeat("x", 65)}, SealPublicKey: key[:16]}, []string{"paths"}, false},
+		// A later agent may announce capabilities this server does not know yet.
+		{"a short key and unknown capabilities", &agentv1.Hello{AgentVersion: "0.9.0",
+			Capabilities: []string{"paths", "paths", "", "tls-everywhere", strings.Repeat("x", 65)}, SealPublicKey: key[:16]},
+			[]string{"paths"}, false},
 	}
 	for _, tt := range tests {
 		version, caps, got := HelloRecord(tt.hello)

@@ -115,6 +115,87 @@ func TestKafkaResumesBeforeEnrollment(t *testing.T) {
 	}
 }
 
+// commandServer sends its commands one after another once the hello arrived and hands out the
+// hello and the results.
+type commandServer struct {
+	agentv1.UnimplementedAgentServiceServer
+	commands []*agentv1.Command
+	hellos   chan *agentv1.Hello
+	results  chan *agentv1.CommandResult
+}
+
+func (s *commandServer) Connect(stream agentv1.AgentService_ConnectServer) error {
+	in, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	s.hellos <- in.GetHello()
+	for _, c := range s.commands {
+		if err := stream.Send(&agentv1.ServerMessage{Body: &agentv1.ServerMessage_Command{Command: c}}); err != nil {
+			return err
+		}
+		for {
+			in, err := stream.Recv()
+			if err != nil {
+				return err
+			}
+			if r := in.GetResult(); r != nil {
+				s.results <- r
+				break
+			}
+		}
+	}
+	<-stream.Context().Done()
+	return nil
+}
+
+// TestResultsCarryHostFactsReadAgain stops Kafka of the unit of the installer: the result reports
+// the host facts read again, with the unit disabled, and a later status command none.
+func TestResultsCarryHostFactsReadAgain(t *testing.T) {
+	t.Setenv("JAVA_HOME", t.TempDir())
+	s := &commandServer{commands: []*agentv1.Command{
+		{Id: "stop", Action: &agentv1.Command_Stop{Stop: &agentv1.StopKafka{TimeoutSeconds: 5}}},
+		{Id: "status", Action: &agentv1.Command_Status{Status: &agentv1.GetStatus{}}},
+	}, hellos: make(chan *agentv1.Hello, 1), results: make(chan *agentv1.CommandResult, 2)}
+	cmds := &commands{reply: autostart(true)}
+	runMTLSWith(t, s, false, func(a *Agent) {
+		a.cfg.Process = "systemd"
+		k := a.kafka
+		k.cfg.Process, k.root, k.run, k.systemctl, k.proc, k.host = "systemd", false, cmds.run, "/usr/bin/systemctl", fstest.MapFS{}, fstest.MapFS{}
+		k.state = nodeState{ActiveVersion: "4.3.1", Installed: map[string]string{"4.3.1": t.TempDir()}, Running: true}
+		if err := os.WriteFile(k.configPath(), []byte("process.roles=broker\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	select {
+	case hello := <-s.hellos:
+		if got := hello.GetStatus().GetHostFacts().GetKafkaUnitEnabled(); got != "enabled" {
+			t.Errorf("the hello reports the Kafka unit %q, want enabled", got)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("no hello")
+	}
+	for _, want := range []struct {
+		id    string
+		facts bool
+	}{{"stop", true}, {"status", false}} {
+		select {
+		case r := <-s.results:
+			facts := r.GetStatus().GetHostFacts()
+			switch {
+			case r.GetCommandId() != want.id || !r.GetOk():
+				t.Errorf("result %v, want %s to succeed", r, want.id)
+			case want.facts && facts.GetKafkaUnitEnabled() != "disabled":
+				t.Errorf("the result of %s reports the host facts %v, want the unit disabled", want.id, facts)
+			case !want.facts && facts != nil:
+				t.Errorf("the result of %s reports host facts that were sent before: %v", want.id, facts)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("no result of %s", want.id)
+		}
+	}
+}
+
 func TestStatusesCarryNewHostFactsOnly(t *testing.T) {
 	t.Parallel()
 	k := newArtifactKafka(t)

@@ -504,9 +504,18 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 		return stream.Send(m)
 	}
 	// The hello carries host facts read now; later reports carry them when they were read again.
-	facts := a.kafka.refreshFacts()
+	sent := a.kafka.refreshFacts()
+	var factsMu sync.Mutex
+	withFacts := func(st *agentv1.NodeStatus) *agentv1.NodeStatus {
+		factsMu.Lock()
+		defer factsMu.Unlock()
+		if f := a.kafka.facts(); f != sent {
+			st.HostFacts, sent = f, f
+		}
+		return st
+	}
 	hello := a.kafka.Status()
-	hello.HostFacts = facts
+	hello.HostFacts = sent
 	if err := send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Hello{Hello: &agentv1.Hello{
 		AgentVersion: version.Version, Status: hello, Capabilities: a.capabilities(), SealPublicKey: a.seal.PublicKey()}}}); err != nil {
 		if errors.Is(err, io.EOF) {
@@ -527,11 +536,7 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 			case <-sctx.Done():
 				return
 			case <-t.C:
-				st := a.kafka.Status()
-				if f := a.kafka.facts(); f != facts {
-					st.HostFacts, facts = f, f
-				}
-				_ = send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Status{Status: st}})
+				_ = send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Status{Status: withFacts(a.kafka.Status())}})
 			}
 		}
 	}()
@@ -539,7 +544,10 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 	go func() {
 		for cmd := range commands {
 			res := a.execute(ctx, cmd)
-			res.Status = a.kafka.Status()
+			if changesFacts(cmd) {
+				a.kafka.refreshFacts()
+			}
+			res.Status = withFacts(a.kafka.Status())
 			_ = send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Result{Result: res}})
 		}
 	}()
@@ -553,6 +561,16 @@ func (a *Agent) serve(ctx, sctx context.Context, stream commandStream, connected
 			commands <- cmd
 		}
 	}
+}
+
+// changesFacts reports whether a command changes host facts: the state of the Kafka unit, the
+// limits and jars of the Kafka process or its log files.
+func changesFacts(cmd *agentv1.Command) bool {
+	switch cmd.GetAction().(type) {
+	case *agentv1.Command_Install, *agentv1.Command_Start, *agentv1.Command_Stop, *agentv1.Command_Wipe:
+		return true
+	}
+	return false
 }
 
 // execute runs one command. Commands of a node run one after another.

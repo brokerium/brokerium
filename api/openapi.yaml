@@ -3036,7 +3036,8 @@ components:
             What the agent supports beyond the commands of agents before 0.5.0, announced when it
             connects; empty for older agents. Features that need a capability the agent lacks are
             refused with the agent version they need. autostart is announced by agents that run
-            Kafka as a systemd unit.
+            Kafka as a systemd unit. Capabilities of later agents that this server does not know
+            are left out.
         sealPublicKey:
           type: [string, "null"]
           format: byte
