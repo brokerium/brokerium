@@ -147,6 +147,12 @@ func TestCompute(t *testing.T) {
 			desired: Desired{BrokerHeap: "-Xms2g -Xmx2g", ControllerHeap: "-Xmx1g -Xms1g"},
 			state:   everywhere(nil, nil), restart: "brokers", save: true,
 			changes: []string{"heap brokerHeap: -Xmx1g -Xms1g -> -Xms2g -Xmx2g"}},
+		{name: "the heap of the settings in another order", managed: true,
+			desired: Desired{BrokerHeap: "-Xms1g -Xmx1g", ControllerHeap: "-Xms1g -Xmx1g"},
+			state:   everywhere(nil, nil)},
+		{name: "the default heap instead of the same heap in the settings", managed: true,
+			desired: Desired{BrokerHeap: "", ControllerHeap: "-Xmx1g -Xms1g"},
+			state:   everywhere(nil, nil), save: true},
 		{name: "a value of one broker outside the configuration",
 			desired: Desired{Cluster: map[string]string{"num.io.threads": "16"}},
 			state: &state{cluster: map[string]string{}, brokers: map[int32]map[string]reported{
@@ -167,7 +173,7 @@ func TestCompute(t *testing.T) {
 			if tt.managed {
 				in.defaults = nodes.Defaults(agent)
 				in.settingsHeaps = [2]string{"-Xmx1g -Xms1g", "-Xmx1g -Xms1g"}
-				if desired.BrokerHeap == "" {
+				if desired.BrokerHeap == "" && desired.ControllerHeap == "" {
 					in.desired.BrokerHeap, in.desired.ControllerHeap = in.settingsHeaps[0], in.settingsHeaps[1]
 				}
 			}

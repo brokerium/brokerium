@@ -128,13 +128,19 @@ func (k checker) check(d Desired) (Desired, []Problem) {
 	return out, problems
 }
 
-// heap checks heap options against the options the settings name now.
+// heap checks heap options against the options the settings name now, which it keeps when both
+// set the same sizes.
 func (k checker) heap(heap, current string) (string, error) {
 	value, err := normalHeap(heap)
-	if err == nil && k.static != nil && value != current {
-		err = fmt.Errorf("it is set in the environment of the nodes: %w", k.static)
+	switch {
+	case err != nil:
+		return "", err
+	case sameHeap(value, current):
+		return current, nil
+	case k.static != nil:
+		return value, fmt.Errorf("it is set in the environment of the nodes: %w", k.static)
 	}
-	return value, err
+	return value, nil
 }
 
 // value checks one value of a key and returns it in the form Kafka reports it.
@@ -325,6 +331,27 @@ func normalHeap(heap string) (string, error) {
 		return "", errors.New("-Xmx must be at least 256m")
 	}
 	return heap, nil
+}
+
+// sameHeap reports whether two heap options set the same sizes, in any order: Brokerium writes
+// -Xmx first, the dashboard -Xms.
+func sameHeap(a, b string) bool {
+	return heapSizes(a) == heapSizes(b)
+}
+
+// heapSizes are the -Xms and -Xmx of heap options in bytes, -1 for an option they do not set.
+func heapSizes(heap string) [2]int64 {
+	sizes := [2]int64{-1, -1}
+	for _, opt := range strings.Fields(heap) {
+		switch {
+		case len(opt) <= 4:
+		case strings.HasPrefix(opt, "-Xms"):
+			sizes[0] = heapBytes(opt[4:])
+		case strings.HasPrefix(opt, "-Xmx"):
+			sizes[1] = heapBytes(opt[4:])
+		}
+	}
+	return sizes
 }
 
 // heapBytes reads a size of a heap option such as 512m; agentcfg.ValidateHeap checked its form.

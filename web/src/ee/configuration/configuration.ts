@@ -36,6 +36,13 @@ export function parseHeap(heap: string): HeapForm {
   return out;
 }
 
+/** Whether two heap options set the same sizes: the settings of a cluster may name -Xmx first. */
+export function sameHeap(a: string, b: string): boolean {
+  const x = parseHeap(a);
+  const y = parseHeap(b);
+  return x.xms === y.xms && x.xmx === y.xmx;
+}
+
 /** Writes heap options; empty when the form leaves both sizes to the default. */
 export function formatHeap(heap: HeapForm): string {
   const xms = heap.xms.trim();
@@ -113,8 +120,8 @@ export function sameDesired(a: DesiredConfiguration, b: DesiredConfiguration): b
   return (
     sameValues(a.cluster ?? {}, b.cluster ?? {}) &&
     [...ids].every((id) => sameValues(a.brokers?.[id] ?? {}, b.brokers?.[id] ?? {})) &&
-    a.brokerHeap === b.brokerHeap &&
-    a.controllerHeap === b.controllerHeap
+    sameHeap(a.brokerHeap, b.brokerHeap) &&
+    sameHeap(a.controllerHeap, b.controllerHeap)
   );
 }
 
@@ -128,8 +135,8 @@ export function changedKeys(a: DesiredConfiguration, b: DesiredConfiguration): s
   for (const id of new Set([...Object.keys(a.brokers ?? {}), ...Object.keys(b.brokers ?? {})])) {
     compare(a.brokers?.[id] ?? {}, b.brokers?.[id] ?? {}, (k) => `${k} (broker ${id})`);
   }
-  if (a.brokerHeap !== b.brokerHeap) out.add('heap of the brokers');
-  if (a.controllerHeap !== b.controllerHeap) out.add('heap of the controllers');
+  if (!sameHeap(a.brokerHeap, b.brokerHeap)) out.add('heap of the brokers');
+  if (!sameHeap(a.controllerHeap, b.controllerHeap)) out.add('heap of the controllers');
   return [...out].sort();
 }
 

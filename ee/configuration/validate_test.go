@@ -183,6 +183,17 @@ func TestCheckHeap(t *testing.T) {
 			t.Errorf("%q: problems %v, want %q", tt.heap, problems, tt.problem)
 		}
 	}
+
+	// The settings of clusters that Brokerium bootstrapped name -Xmx first, the dashboard -Xms.
+	k := managedChecker(t)
+	k.heaps = [2]string{"-Xmx512m -Xms512m", ""}
+	if got, problems := k.check(Desired{BrokerHeap: "-Xms512m -Xmx512m"}); len(problems) > 0 || got.BrokerHeap != "-Xmx512m -Xms512m" {
+		t.Errorf("the heap of the settings in another order: %q, %v", got.BrokerHeap, problems)
+	}
+	k.static = errNoAgents
+	if got, problems := k.check(Desired{BrokerHeap: "-Xms512m -Xmx512m"}); len(problems) > 0 || got.BrokerHeap != "-Xmx512m -Xms512m" {
+		t.Errorf("the heap of the settings in another order without agents: %q, %v", got.BrokerHeap, problems)
+	}
 }
 
 func TestInvalidError(t *testing.T) {

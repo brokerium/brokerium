@@ -19,6 +19,7 @@ import {
   problemsByField,
   problemsOf,
   sameDesired,
+  sameHeap,
   updateModeLabel,
   valueError,
 } from './configuration';
@@ -45,6 +46,12 @@ describe('heap', () => {
     expect(parseHeap('')).toEqual({ xms: '', xmx: '' });
     expect(formatHeap({ xms: ' 1g', xmx: '2g ' })).toBe('-Xms1g -Xmx2g');
     expect(formatHeap({ xms: '', xmx: '' })).toBe('');
+  });
+
+  it('compares heaps by their sizes', () => {
+    expect(sameHeap('-Xmx512m -Xms512m', '-Xms512m -Xmx512m')).toBe(true);
+    expect(sameHeap('-Xms512m -Xmx512m', '-Xms512m -Xmx1g')).toBe(false);
+    expect(sameHeap('', '-Xms1g -Xmx1g')).toBe(false);
   });
 
   it('checks heap sizes like the server', () => {
@@ -84,6 +91,8 @@ describe('form', () => {
     expect(sameDesired(desired, empty)).toBe(false);
     expect(changedKeys(desired, empty)).toEqual(['heap of the brokers', 'num.io.threads (broker 101)', 'num.partitions']);
     expect(changedKeys(desired, desired)).toEqual([]);
+    const loaded = { ...desired, brokerHeap: '-Xmx1g -Xms1g' };
+    expect(changedKeys(loaded, desiredFromForm(formFromDesired(loaded)))).toEqual([]);
   });
 });
 

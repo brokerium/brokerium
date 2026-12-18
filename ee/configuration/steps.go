@@ -53,7 +53,7 @@ func (s *Service) stepSave(ctx context.Context, x *ops.Exec, raw json.RawMessage
 		UpdatedBy: x.Op.CreatedBy}
 	settings := map[string]any{}
 	for key, heap := range map[string]string{"brokerHeap": a.Configuration.BrokerHeap, "controllerHeap": a.Configuration.ControllerHeap} {
-		if current, _ := c.Settings[key].(string); current != heap {
+		if current, _ := c.Settings[key].(string); !sameHeap(current, heap) {
 			settings[key] = nil
 			if heap != "" {
 				settings[key] = heap
@@ -99,10 +99,10 @@ func changeDetail(operation string, from, to Desired, revision int64) map[string
 	if len(brokers) > 0 {
 		out["brokers"] = brokers
 	}
-	if from.BrokerHeap != to.BrokerHeap {
+	if !sameHeap(from.BrokerHeap, to.BrokerHeap) {
 		out["brokerHeap"] = to.BrokerHeap
 	}
-	if from.ControllerHeap != to.ControllerHeap {
+	if !sameHeap(from.ControllerHeap, to.ControllerHeap) {
 		out["controllerHeap"] = to.ControllerHeap
 	}
 	return out
@@ -126,8 +126,8 @@ func diffValues(from, to map[string]string) (map[string]string, []string) {
 }
 
 func equalDesired(a, b Desired) bool {
-	return maps.Equal(a.Cluster, b.Cluster) && sameBrokers(a.Brokers, b.Brokers) && a.BrokerHeap == b.BrokerHeap &&
-		a.ControllerHeap == b.ControllerHeap
+	return maps.Equal(a.Cluster, b.Cluster) && sameBrokers(a.Brokers, b.Brokers) && sameHeap(a.BrokerHeap, b.BrokerHeap) &&
+		sameHeap(a.ControllerHeap, b.ControllerHeap)
 }
 
 // stepAlter changes dynamic values for the whole cluster or for one broker.

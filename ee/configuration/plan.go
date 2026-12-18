@@ -143,7 +143,7 @@ func (d *diff) broker(id int32) *alteration {
 func compute(in input) diff {
 	d := diff{brokers: map[int32]*alteration{}}
 	d.save = !maps.Equal(in.desired.Cluster, in.stored.Cluster) || !sameBrokers(in.desired.Brokers, in.stored.Brokers) ||
-		in.desired.BrokerHeap != in.settingsHeaps[0] || in.desired.ControllerHeap != in.settingsHeaps[1]
+		!sameHeap(in.desired.BrokerHeap, in.settingsHeaps[0]) || !sameHeap(in.desired.ControllerHeap, in.settingsHeaps[1])
 	for _, name := range union(in.desired.Cluster, in.stored.Cluster) {
 		key, known := in.catalog.Key(kafkaconfig.Broker, name)
 		want, set := in.desired.Cluster[name]
@@ -251,7 +251,7 @@ func (d *diff) heapChanges(in input) {
 		if effective == "" {
 			effective = nodes.DefaultHeap(in.provider, roles[i])
 		}
-		if !in.managed || effective == in.heaps[i] {
+		if !in.managed || sameHeap(effective, in.heaps[i]) {
 			continue
 		}
 		d.changes = append(d.changes, Change{Key: [2]string{"brokerHeap", "controllerHeap"}[i], From: in.heaps[i], To: effective, Kind: KindHeap})
