@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-import { Alert, Button, Group, Modal, Paper, Stack, Text, Title } from '@mantine/core';
+import { Alert, Button, Group, Modal, type ModalProps, Paper, Stack, Text, Title } from '@mantine/core';
 import { IconCloudOff, IconEye, IconLock } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 
@@ -65,6 +65,7 @@ interface ParamsModalProps {
   onPlan: () => Promise<boolean>;
   submitLabel?: string;
   disabled?: boolean;
+  size?: ModalProps['size'];
 }
 
 /** Collects parameters of an operation before its dry-run plan is shown. */
@@ -78,9 +79,10 @@ export function ParamsModal({
   onPlan,
   submitLabel = 'Preview plan',
   disabled = false,
+  size,
 }: ParamsModalProps) {
   return (
-    <Modal opened={opened} onClose={onClose} title={<Text fw={600}>{title}</Text>} centered>
+    <Modal opened={opened} onClose={onClose} title={<Text fw={600}>{title}</Text>} size={size} centered>
       <form
         onSubmit={(e) => {
           e.preventDefault();

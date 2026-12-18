@@ -135,8 +135,21 @@ every newer release, or of one with `?version=4.4.0` (see the [REST API](../../a
 `move-log-dirs` (Brokerium Enterprise, feature `configuration`) changes the log directories of
 one broker that Brokerium runs on an agent or Docker node, for example to spread it over a new
 disk or to replace one: `addDirs` join its `log.dirs`; the replicas of the broker leave
-`retireDirs`, which then leave `log.dirs`, and `emptyDirs`, which stay. Plan it with
-`POST /api/v1/clusters/<cluster id>/operations` and confirm it on its operation page:
+`retireDirs`, which then leave `log.dirs`, and `emptyDirs`, which stay.
+
+On the **Brokers** tab of an agent or Docker cluster, **Log directories** opens a form. Choose a
+broker: the form lists the data directories that the agent of its node reports, with the data of
+the broker in each directory of `log.dirs` and the free space, or says why the operation cannot
+change the broker, such as an adopted node, an agent before 0.5.0 or an offline log directory.
+Choose **Keep**, **Empty** or **Retire** for each directory of `log.dirs`, and **Add** for those
+outside it; the directory that holds the metadata log can be emptied but not retired. To move
+replicas between the directories the broker has, empty some of them and add or retire none: that
+needs no restart. The form shows `log.dirs` afterwards, the data to move and the restarts, and
+takes a throttle in MiB/s when replicas move. **Preview plan** shows the plan, and **Confirm and
+start** runs it.
+
+Through the API, plan it with `POST /api/v1/clusters/<cluster id>/operations` and confirm it on
+its operation page:
 
 ```json
 {"type": "move-log-dirs", "params": {"brokerId": 101, "addDirs": ["/data/disk3/kafka"], "retireDirs": ["/data/disk1/kafka"]}}
@@ -145,8 +158,10 @@ disk or to replace one: `addDirs` join its `log.dirs`; the replicas of the broke
 Directories to add are data directories of the host. When its agent does not report one yet, the
 plan shows the install command that gives the host the directory and keeps its other settings
 ([running the install command again](install.md#running-the-install-command-again)), and the
-operation waits until the agent reports it. Docker nodes created from 0.5.0 on have two data
-volumes: `/var/lib/kafka/data`, in `log.dirs` from the start, and `/var/lib/kafka/data-2`.
+operation waits until the agent reports it. The form offers only the directories that the agent
+reports: run the install command with the new directory first, or plan through the API. Docker
+nodes created from 0.5.0 on have two data volumes: `/var/lib/kafka/data`, in `log.dirs` from the
+start, and `/var/lib/kafka/data-2`.
 
 After a health gate, the plan runs these phases:
 
