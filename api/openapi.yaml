@@ -48,10 +48,12 @@ tags:
   - name: groups
   - name: security
   - name: operations
+  - name: problems
   - name: nodes
   - name: users
   - name: audit
   - name: license
+  - name: monitoring
 
 paths:
   /healthz:
@@ -76,6 +78,28 @@ paths:
           content:
             text/plain:
               schema: { type: string, const: ready }
+        "503": { $ref: "#/components/responses/Error" }
+  /metrics:
+    get:
+      tags: [monitoring]
+      summary: Metrics of all clusters for Prometheus
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. The Prometheus text format with the health,
+        reachability, brokers, partitions at risk, disk usage, estimated traffic, consumer group lag
+        and active operations of every cluster, plus the metrics that other Enterprise features add.
+        Needs the bearer token of `BROKERIUM_METRICS_TOKEN` or `BROKERIUM_METRICS_TOKEN_FILE`; without
+        one the endpoint answers 404, with a wrong one 401, and without a license that covers
+        `monitoring` 403 `license_required`.
+      security: [{ metricsToken: [] }]
+      responses:
+        "200":
+          description: The metrics.
+          content:
+            text/plain:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /api/v1/version:
     get:
@@ -313,6 +337,92 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Rates" }
+  /api/v1/clusters/{id}/monitoring:
+    parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+    get:
+      tags: [monitoring]
+      summary: Monitoring of a cluster
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. Role: viewer. Whether a Prometheus data source
+        is configured, the selector of the cluster, the profile of its exporters (detected and
+        cached for five minutes) and the panels the Monitoring tab can show.
+      responses:
+        "200":
+          description: The monitoring of the cluster.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterMonitoring" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [monitoring]
+      summary: Change the selector of a cluster
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. Role: admin. Replaces the selector of the
+        cluster or the port of its exporters; empty values restore the defaults. Audited as
+        `cluster.monitoring.update`.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MonitoringSelectorRequest" }
+      responses:
+        "200":
+          description: The monitoring of the cluster with the new selector.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterMonitoring" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/monitoring/panels/{panel}:
+    parameters:
+      - { $ref: "#/components/parameters/ClusterId" }
+      - name: panel
+        in: path
+        required: true
+        description: A panel id from `GET /api/v1/clusters/{id}/monitoring`, for example `cluster-bytes`.
+        schema: { type: string }
+    get:
+      tags: [monitoring]
+      summary: Query a panel
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. Role: viewer. Runs the fixed PromQL queries of
+        the panel with the selector of the cluster against Prometheus. Either `range` or `start`
+        with optional `end` and `step`, at most 31 days and 1000 points per series; at most 50
+        series. Answers 409 `monitoring_not_configured` without a data source, 409 `no_selector`
+        while the brokers are unknown, 502 when Prometheus fails (`prometheus_unreachable`,
+        `prometheus_refused`, `prometheus_query`, `prometheus_response`) and 504
+        `prometheus_timeout`.
+      parameters:
+        - name: range
+          in: query
+          schema: { type: string, enum: ["1h", "6h", "24h", "7d"], default: "1h" }
+        - name: start
+          in: query
+          description: RFC 3339 or Unix seconds.
+          schema: { type: string }
+        - name: end
+          in: query
+          description: RFC 3339 or Unix seconds; now by default.
+          schema: { type: string }
+        - name: step
+          in: query
+          description: Seconds or a duration such as `30s`; by default the range divided into 300 points.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The series of the panel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PanelData" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
   /api/v1/clusters/{id}/brokers/{broker}/configs:
     parameters:
       - { $ref: "#/components/parameters/ClusterId" }
@@ -348,6 +458,51 @@ paths:
       responses:
         "204": { description: Applied. }
         "400": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/brokers/default/configs:
+    parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+    get:
+      tags: [clusters]
+      summary: Cluster-wide broker configuration
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: viewer. Lists the keys that brokers
+        change without a restart, read from the live broker with the lowest id. Keys with a
+        cluster-wide value (the default broker resource) have the source
+        `DYNAMIC_DEFAULT_BROKER_CONFIG`; the others show the value that `broker` uses without one.
+        Read-only keys are left out. Answers 409 `broker_offline` without a live broker.
+      responses:
+        "200":
+          description: Keys and values; sensitive values are empty.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrokerDefaults" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [clusters]
+      summary: Change cluster-wide broker configs
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: operator. Sets and deletes values of
+        the default broker resource with IncrementalAlterConfigs, which every broker uses unless it
+        has a value of its own. Kafka validates the change first (`validateOnly`); with `dryRun`
+        nothing else happens. Keys that brokers report as read-only answer 400
+        `read_only_config`; keys that Kafka changes only per broker or refuses answer 400
+        `kafka_invalid` with the message of Kafka. Changes are audited as
+        `broker.default-configs`, without the values of sensitive keys.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BrokerDefaultsChange" }
+      responses:
+        "200":
+          description: The validated or applied change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrokerDefaultsResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /api/v1/clusters/{id}/topics:
     post:
@@ -720,6 +875,80 @@ paths:
                         from: { type: integer, format: int64 }
                         to: { type: integer, format: int64 }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/groups/{group}/offsets:
+    parameters:
+      - { $ref: "#/components/parameters/ClusterId" }
+      - { $ref: "#/components/parameters/Group" }
+    delete:
+      tags: [groups]
+      summary: Delete committed offsets
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: operator. Deletes the committed
+        offsets of whole topics or of chosen partitions with Kafka's OffsetDelete; `confirm` must
+        repeat the group id. A topic without partitions covers the partitions the group has
+        committed offsets of. Kafka keeps the offsets of topics that the group is subscribed to:
+        their partitions carry the error GROUP_SUBSCRIBED_TO_TOPIC, and when Kafka deleted nothing
+        because of that the API answers 409 `group_subscribed`. Share groups delete the offsets of
+        whole topics, and only without members. Deletions are audited as `group.delete-offsets`
+        with the deleted offsets.
+      parameters:
+        - { $ref: "#/components/parameters/CSRF" }
+        - name: confirm
+          in: query
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [topics]
+              properties:
+                topics:
+                  type: array
+                  items: { $ref: "#/components/schemas/TopicSelection" }
+      responses:
+        "200":
+          description: The deletion in every chosen partition.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeleteOffsetsResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/groups/{group}/offsets/reset:
+    parameters:
+      - { $ref: "#/components/parameters/ClusterId" }
+      - { $ref: "#/components/parameters/Group" }
+    post:
+      tags: [groups]
+      summary: Reset the offsets of several topics
+      description: >-
+        Brokerium Enterprise, feature `configuration`. Role: operator. Resets the chosen topics or
+        every topic the group has committed offsets of: to the earliest or the latest offset, the
+        first offset at or after a time, an offset of one partition, a shift by a number of
+        records from the committed offset, or the time a duration ago. New offsets stay between
+        the start and the end of each log. A dry run returns the new offsets and the lag; otherwise
+        the offsets are committed, which Kafka allows only while the group has no members (409
+        `group_active`). Resets are audited as `group.reset-offsets` with the offsets before.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetOffsetsRequest" }
+      responses:
+        "200":
+          description: Planned or committed offsets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResetOffsetsResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /api/v1/clusters/{id}/acls:
     parameters: [{ $ref: "#/components/parameters/ClusterId" }]
@@ -915,6 +1144,129 @@ paths:
               schema: { $ref: "#/components/schemas/Operation" }
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/problems:
+    get:
+      tags: [problems]
+      summary: Problems of every cluster by severity
+      description: >-
+        Brokerium Enterprise, feature `problems`. Role: viewer. The number of current problems of
+        each cluster by severity, for the overview; muted problems count only in `muted`.
+      responses:
+        "200":
+          description: Counts per cluster.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clusters:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProblemCounts" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/problems:
+    parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+    get:
+      tags: [problems]
+      summary: Problems of a cluster
+      description: >-
+        Brokerium Enterprise, feature `problems`. Role: viewer. The findings of the rules for the
+        latest snapshot of the cluster (at most 20 seconds old), the most severe first, with their
+        states. Muted problems are listed only with `muted=true`.
+      parameters:
+        - name: muted
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The problems.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  problems:
+                    type: array
+                    items: { $ref: "#/components/schemas/Problem" }
+                  muted: { type: integer, description: The number of muted problems. }
+                  evaluatedAt: { type: string, format: date-time, description: The time of the snapshot. }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/problems/{fingerprint}/acknowledge:
+    parameters:
+      - { $ref: "#/components/parameters/ClusterId" }
+      - { $ref: "#/components/parameters/Fingerprint" }
+    post:
+      tags: [problems]
+      summary: Acknowledge a problem
+      description: >-
+        Brokerium Enterprise, feature `problems`. Role: operator. Marks a current problem as known;
+        it stays listed with the user who acknowledged it. Audited as `problem.acknowledge`.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      responses:
+        "200":
+          description: The state of the problem.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemState" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [problems]
+      summary: Remove the acknowledgement of a problem
+      description: >-
+        Brokerium Enterprise, feature `problems`. Role: operator. Audited as
+        `problem.unacknowledge`.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      responses:
+        "200":
+          description: The state of the problem.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemState" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/problems/{fingerprint}/mute:
+    parameters:
+      - { $ref: "#/components/parameters/ClusterId" }
+      - { $ref: "#/components/parameters/Fingerprint" }
+    post:
+      tags: [problems]
+      summary: Mute a problem
+      description: >-
+        Brokerium Enterprise, feature `problems`. Role: operator. Hides a current problem until a
+        time in the future. Audited as `problem.mute`.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [until]
+              properties:
+                until: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The state of the problem.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemState" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [problems]
+      summary: Unmute a problem
+      description: "Brokerium Enterprise, feature `problems`. Role: operator. Audited as `problem.unmute`."
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      responses:
+        "200":
+          description: The state of the problem.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemState" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/operations:
     get:
       tags: [operations]
@@ -1307,6 +1659,80 @@ paths:
         "204": { description: Removed. }
         "409": { $ref: "#/components/responses/LicenseConflict" }
 
+  /api/v1/monitoring:
+    get:
+      tags: [monitoring]
+      summary: Monitoring settings of the installation
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. Role: admin. The Prometheus data source without
+        its credentials and whether `GET /metrics` is on.
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitoringSettings" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/monitoring/source:
+    put:
+      tags: [monitoring]
+      summary: Set the Prometheus data source
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. Role: admin. Stores the data source with its
+        credentials sealed. A missing `password` or `token` keeps the stored one while the
+        authentication stays the same. Answers 409 `monitoring_managed_externally` when
+        `BROKERIUM_PROMETHEUS_URL` sets the source. Audited as `monitoring.source.update` without
+        credentials.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrometheusSourceRequest" }
+      responses:
+        "200":
+          description: The settings with the stored source.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitoringSettings" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [monitoring]
+      summary: Remove the stored Prometheus data source
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. Role: admin. Answers 409
+        `monitoring_managed_externally` when `BROKERIUM_PROMETHEUS_URL` sets the source. Audited as
+        `monitoring.source.delete`.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      responses:
+        "204": { description: Removed. }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/monitoring/source/test:
+    post:
+      tags: [monitoring]
+      summary: Test a Prometheus data source
+      description: >-
+        Brokerium Enterprise, feature `monitoring`. Role: admin. Runs `vector(1)` against the
+        settings of the request and asks for the version; missing credentials come from the stored
+        source. Without `url`, or when the environment sets the source, it tests the source in
+        use. Failures are reported in the result, not as an HTTP error.
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrometheusSourceRequest" }
+      responses:
+        "200":
+          description: The result of the test.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrometheusTestResult" }
+        "403": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     sessionCookie:
@@ -1317,6 +1743,10 @@ components:
       type: http
       scheme: bearer
       description: The session token returned by `POST /api/v1/auth/login`.
+    metricsToken:
+      type: http
+      scheme: bearer
+      description: The token of `BROKERIUM_METRICS_TOKEN` or `BROKERIUM_METRICS_TOKEN_FILE`, for `GET /metrics` only.
 
   parameters:
     CSRF:
@@ -1349,6 +1779,12 @@ components:
       name: limit
       in: query
       schema: { type: integer, minimum: 1, maximum: 1000 }
+    Fingerprint:
+      name: fingerprint
+      in: path
+      required: true
+      description: Identifies a problem by its code and its object.
+      schema: { type: string, examples: [b2fe6a9ceb47f240] }
 
   responses:
     Error:
@@ -1857,6 +2293,174 @@ components:
         bytesInPerSec: { type: number }
         messagesInPerSec: { type: number }
 
+    MonitoringSettings:
+      type: object
+      required: [source, metricsEndpoint]
+      properties:
+        source: { $ref: "#/components/schemas/PrometheusSource" }
+        metricsEndpoint:
+          type: object
+          required: [enabled]
+          properties:
+            enabled: { type: boolean, description: "`GET /metrics` has a token." }
+            tokenSource:
+              type: string
+              enum: [environment, file]
+              description: "`BROKERIUM_METRICS_TOKEN` or `BROKERIUM_METRICS_TOKEN_FILE`."
+            error: { type: string, description: Why the token file cannot be read. }
+    PrometheusSource:
+      type: object
+      description: The data source in use, without its credentials.
+      required: [configured, origin, url, auth, username, passwordSet, tokenSet, caPem, insecureSkipVerify, timeoutSeconds]
+      properties:
+        configured: { type: boolean }
+        origin:
+          type: string
+          enum: [none, environment, database]
+          description: "`BROKERIUM_PROMETHEUS_URL` or the source stored through this API."
+        url: { type: string }
+        auth: { type: string, enum: [none, basic, bearer] }
+        username: { type: string }
+        passwordSet: { type: boolean }
+        tokenSet: { type: boolean }
+        caPem: { type: string }
+        insecureSkipVerify: { type: boolean }
+        timeoutSeconds: { type: integer }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: string }
+        error: { type: string, description: "Why the source cannot be used, for example an unreadable credentials file." }
+    PrometheusSourceRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          description: >-
+            Base URL of the Prometheus HTTP API, http or https, with an optional path prefix and
+            without credentials, query or fragment.
+        auth: { type: string, enum: [none, basic, bearer], default: none }
+        username: { type: string, description: For basic authentication. }
+        password: { type: string, format: password, writeOnly: true }
+        token: { type: string, format: password, writeOnly: true, description: For bearer authentication. }
+        caPem: { type: string, description: PEM certificates that sign the certificate of Prometheus. }
+        insecureSkipVerify: { type: boolean }
+        timeoutSeconds: { type: integer, minimum: 0, maximum: 300, description: "0 means 30 seconds." }
+    PrometheusTestResult:
+      type: object
+      required: [ok, durationMs]
+      properties:
+        ok: { type: boolean }
+        version: { type: string, description: "The version that Prometheus reports, if it does." }
+        durationMs: { type: integer }
+        error: { type: string }
+    MonitoringSelectorRequest:
+      type: object
+      properties:
+        selector:
+          type: string
+          description: >-
+            PromQL label matchers such as `job="kafka-eu"`, optionally in braces, without
+            `__name__`; empty restores the default selector.
+        exporterPort:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: Port of the JMX exporter for the default selector; 0 means 9141.
+    ClusterMonitoring:
+      type: object
+      required: [source, selector, profile, panels, ranges]
+      properties:
+        source:
+          type: object
+          required: [configured, origin]
+          properties:
+            configured: { type: boolean }
+            origin: { type: string, enum: [none, environment, database] }
+            error: { type: string }
+        selector:
+          type: object
+          required: [effective, custom, default, exporterPort]
+          properties:
+            effective: { type: string, description: "The selector the panels use: custom, else default." }
+            custom: { type: string }
+            default:
+              type: string
+              description: >-
+                Matches the `instance` label host:port of the exporters on the brokers and on the
+                controllers whose endpoints the quorum reports.
+            exporterPort: { type: integer }
+            updatedAt: { type: string, format: date-time }
+            updatedBy: { type: string }
+        profile:
+          description: Null without a data source or selector.
+          oneOf:
+            - { $ref: "#/components/schemas/MonitoringProfile" }
+            - { type: "null" }
+        panels:
+          type: array
+          items: { $ref: "#/components/schemas/MonitoringPanel" }
+        ranges:
+          type: array
+          items: { type: string, enum: ["1h", "6h", "24h", "7d"] }
+    MonitoringProfile:
+      type: object
+      required: [exporter, heapMetric, kraft, brokers, detectedAt]
+      properties:
+        exporter:
+          type: string
+          enum: ["", "0.x", "1.x"]
+          description: Generation of the JMX exporter; empty when no JVM metric matches the selector.
+        heapMetric: { type: string, examples: [jvm_memory_used_bytes] }
+        kraft: { type: boolean, description: The metrics of the KRaft example configuration are present. }
+        brokers: { type: integer, description: Brokers that export replica manager metrics. }
+        detectedAt: { type: string, format: date-time }
+        error: { type: string, description: Why Prometheus could not be asked. }
+    MonitoringPanel:
+      type: object
+      required: [id, title, section, unit]
+      properties:
+        id: { type: string, examples: [broker-heap] }
+        title: { type: string }
+        section: { type: string, enum: [cluster, broker, topic] }
+        unit:
+          type: string
+          enum: [bytes, bytesPerSecond, messagesPerSecond, requestsPerSecond, perMinute, milliseconds, percent, cores, count]
+        description: { type: string }
+    PanelData:
+      type: object
+      required: [panel, unit, start, end, step, series, truncated]
+      properties:
+        panel: { type: string }
+        unit: { type: string }
+        start: { type: integer, format: int64, description: Unix seconds. }
+        end: { type: integer, format: int64, description: Unix seconds. }
+        step: { type: integer, description: Seconds between points. }
+        series:
+          type: array
+          items:
+            type: object
+            required: [name, labels, points]
+            properties:
+              name:
+                type: string
+                description: >-
+                  The broker or controller behind the instance label, the topic, the request type
+                  or the legend of the query.
+              labels:
+                type: object
+                additionalProperties: { type: string }
+              points:
+                type: array
+                description: Pairs of Unix seconds and a value; missing values are gaps.
+                items:
+                  type: array
+                  prefixItems: [{ type: number }, { type: number }]
+                  minItems: 2
+                  maxItems: 2
+        truncated: { type: boolean, description: More than 50 series matched; the first 50 are returned. }
+        warnings:
+          type: array
+          items: { type: string }
+
     MessageMatch:
       type: object
       description: Either a text the bytes contain or a regular expression (RE2 syntax), at most 1024 bytes.
@@ -1918,6 +2522,109 @@ components:
               error: { type: string, description: Why the deletion failed in this partition. }
         records: { type: integer, format: int64 }
         failed: { type: integer, description: Partitions where the deletion failed. }
+        dryRun: { type: boolean }
+    TopicSelection:
+      type: object
+      required: [topic]
+      properties:
+        topic: { type: string }
+        partitions: { type: array, items: { type: integer, format: int32 }, description: Every partition when empty. }
+    DeleteOffsetsResult:
+      type: object
+      properties:
+        partitions:
+          type: array
+          items:
+            type: object
+            properties:
+              topic: { type: string }
+              partition: { type: integer, format: int32 }
+              offset: { type: integer, format: int64, description: The committed offset before the deletion; -1 without one. }
+              error: { type: string, description: Why Kafka kept the offset of this partition. }
+        deleted: { type: integer }
+        failed: { type: integer }
+        subscribed:
+          type: array
+          items: { type: string }
+          description: Topics whose offsets Kafka kept because the group is subscribed to them.
+    ResetOffsetsRequest:
+      type: object
+      required: [to]
+      description: Exactly one of `topics` and `allTopics`, and the parameter of the strategy.
+      properties:
+        topics:
+          type: array
+          items: { $ref: "#/components/schemas/TopicSelection" }
+        allTopics: { type: boolean, description: Every topic that the group has committed offsets of. }
+        to: { type: string, enum: [earliest, latest, timestamp, offset, shift, duration] }
+        timestamp: { type: integer, format: int64, description: "For timestamp: Unix milliseconds." }
+        offset: { type: integer, format: int64, description: "For offset: the new offset of the only chosen partition." }
+        shift:
+          type: integer
+          format: int64
+          description: "For shift: records forward when positive, back when negative; partitions without a committed offset are skipped."
+        duration: { type: string, description: "For duration: how long ago, in Go syntax such as 90m or 36h.", examples: [1h] }
+        dryRun: { type: boolean }
+    ResetOffsetsResult:
+      type: object
+      properties:
+        offsets:
+          type: array
+          items:
+            type: object
+            properties:
+              topic: { type: string }
+              partition: { type: integer, format: int32 }
+              from: { type: integer, format: int64, description: The committed offset before; -1 without one. }
+              to: { type: integer, format: int64 }
+              start: { type: integer, format: int64, description: Log start offset. }
+              end: { type: integer, format: int64, description: Log end offset. }
+              lagBefore: { type: integer, format: int64 }
+              lagAfter: { type: integer, format: int64 }
+              clamped: { type: boolean, description: The start or the end of the log limited the new offset. }
+              error: { type: string, description: Why the commit failed in this partition. }
+        skipped:
+          type: array
+          items:
+            type: object
+            properties:
+              topic: { type: string }
+              partition: { type: integer, format: int32 }
+              reason: { type: string }
+        lagBefore: { type: integer, format: int64 }
+        lagAfter: { type: integer, format: int64 }
+        failed: { type: integer }
+        dryRun: { type: boolean }
+    BrokerDefaults:
+      type: object
+      properties:
+        broker: { type: integer, format: int32, description: The broker the keys were read from. }
+        configs:
+          type: array
+          items: { $ref: "#/components/schemas/ConfigEntry" }
+    BrokerDefaultsChange:
+      type: object
+      properties:
+        set:
+          type: object
+          additionalProperties: { type: string }
+        delete:
+          type: array
+          items: { type: string }
+        dryRun: { type: boolean, description: Stop after Kafka validated the change. }
+    BrokerDefaultsResult:
+      type: object
+      properties:
+        changes:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              from: { type: [string, "null"], description: "The cluster-wide value before; null without one, empty for sensitive keys." }
+              to: { type: [string, "null"], description: "The cluster-wide value after; null when deleted, empty for sensitive keys." }
+              sensitive: { type: boolean }
+              unknown: { type: boolean, description: The broker does not list the key; Kafka stores it anyway. }
         dryRun: { type: boolean }
     MessageHeader:
       type: object
@@ -2189,6 +2896,48 @@ components:
           required: [version]
           properties:
             version: { type: string, examples: ["4.4.0"] }
+        change-replication-factor:
+          type: object
+          required: [topics, replicationFactor]
+          description: >-
+            Brokerium Enterprise, feature `problems`. Raises or lowers the replication factor of
+            topics, internal topics included, with throttled, batched reassignments and a preferred
+            leader election. New replicas go to the least loaded brokers that serve and are not
+            cordoned, on the racks the partition uses least; lowering keeps the leader and the
+            preferred replica. Refused above the number of serving brokers, for offline partitions
+            and while partitions of the topics are reassigned. The health gates do not count the
+            under-replicated and under-min-ISR partitions of the topics.
+          properties:
+            topics: { type: array, items: { type: string } }
+            replicationFactor: { type: integer, minimum: 1 }
+            throttleBytesPerSec: { type: integer, format: int64, default: 52428800 }
+            batchSize: { type: integer, default: 25 }
+            rackAware: { type: boolean, description: On by default when every broker has a rack. }
+        alter-topic-configs:
+          type: object
+          required: [topics]
+          description: >-
+            Brokerium Enterprise, feature `problems`. Sets or removes configs of topics. The plan
+            validates the change with the brokers (validateOnly) and lists the old and new values.
+          properties:
+            topics: { type: array, items: { type: string } }
+            set: { type: object, additionalProperties: { type: string } }
+            delete: { type: array, items: { type: string } }
+        align-broker-configs:
+          type: object
+          required: [keys]
+          description: >-
+            Brokerium Enterprise, feature `problems`. Sets one cluster-wide value of dynamic broker
+            configs and removes the values of single brokers. Refuses read-only and sensitive keys,
+            keys that differ between brokers by design (ids, roles, listeners, log and metadata
+            directories, racks, TLS stores) and the cordons and replication throttles of operations;
+            the plan validates the change with the brokers first.
+          properties:
+            keys: { type: array, items: { type: string } }
+            values:
+              type: object
+              additionalProperties: { type: string }
+              description: The cluster-wide value of keys; by default the value most serving brokers have.
     Step:
       type: object
       properties:
@@ -2472,6 +3221,64 @@ components:
         result: { type: string }
         detail: {}
 
+    Problem:
+      type: object
+      description: A finding of the problem rules with its state (Brokerium Enterprise).
+      properties:
+        fingerprint: { type: string }
+        code: { type: string, examples: [topic-rf-below-min-isr] }
+        severity: { type: string, enum: [critical, warning, info] }
+        object:
+          type: object
+          properties:
+            kind: { type: string, enum: [cluster, broker, topic, node] }
+            id: { type: string, description: "The cluster id, the broker id, the topic name or the id of the agent node." }
+            name: { type: string, description: The name of a cluster or an agent node. }
+        title: { type: string }
+        explanation: { type: string }
+        evidence:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              value: { type: string }
+        recommendation: { type: string }
+        fixes:
+          type: array
+          description: Operations that resolve the problem, the recommended one first.
+          items:
+            type: object
+            properties:
+              operation: { type: string, examples: [change-replication-factor] }
+              params: { type: object, description: "Parameters of the operation, see `OperationParams`." }
+              label: { type: string }
+        firstSeen: { type: string, format: date-time }
+        lastSeen: { type: string, format: date-time }
+        acknowledgedBy: { type: string }
+        acknowledgedAt: { type: string, format: date-time }
+        mutedUntil: { type: string, format: date-time, description: Set while the problem is muted. }
+    ProblemState:
+      type: object
+      properties:
+        clusterId: { type: string }
+        fingerprint: { type: string }
+        code: { type: string }
+        object: { type: string, examples: ["topic:orders"] }
+        firstSeen: { type: string, format: date-time }
+        lastSeen: { type: string, format: date-time }
+        acknowledgedBy: { type: string }
+        acknowledgedAt: { type: [string, "null"], format: date-time }
+        mutedUntil: { type: [string, "null"], format: date-time }
+    ProblemCounts:
+      type: object
+      properties:
+        clusterId: { type: string }
+        critical: { type: integer }
+        warning: { type: integer }
+        info: { type: integer }
+        muted: { type: integer }
+        evaluatedAt: { type: string, format: date-time }
     Edition:
       type: string
       enum: [community, enterprise]

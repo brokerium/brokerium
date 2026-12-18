@@ -29,6 +29,7 @@ import {
   IconSettings,
   IconTrash,
 } from '@tabler/icons-react';
+import { brokersTabActions } from '@ee';
 import { useState } from 'react';
 
 import type { Broker } from '../../api/types';
@@ -116,7 +117,7 @@ function BrokerVersion({ broker, mixed }: { broker: Broker; mixed: boolean }) {
 }
 
 export default function BrokersTab() {
-  const { snapshot, cluster, view } = useClusterContext();
+  const { clusterId, snapshot, cluster, view } = useClusterContext();
   const planner = usePlanner();
   const [configBroker, setConfigBroker] = useState<number | null>(null);
   const [dialog, setDialog] = useState<BrokerDialog | null>(null);
@@ -178,6 +179,9 @@ export default function BrokersTab() {
           >
             Rolling restart
           </GatedButton>
+          {brokersTabActions.map(({ label, Component }) => (
+            <Component key={label} clusterId={clusterId} />
+          ))}
         </Group>
       </Group>
 
