@@ -3563,6 +3563,13 @@ components:
           description: Jars whose names start with kafka in libs of the Kafka installation that runs.
         logDirBytes: { type: integer, format: int64, description: Size of the files in the Kafka log directory. }
         logDirFiles: { type: integer, format: int64, description: Number of files in the Kafka log directory. }
+        addresses:
+          type: array
+          items: { type: string }
+          description: >-
+            Unicast addresses of the network interfaces that are up, without loopback and
+            link-local ones: the addresses that the listeners of Kafka can bind to besides 0.0.0.0.
+            Agents before 0.5.0 report none.
 
     KafkaReleases:
       type: object

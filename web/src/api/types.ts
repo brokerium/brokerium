@@ -649,6 +649,8 @@ export interface HostFacts {
   kafkaJars: string[];
   logDirBytes: number;
   logDirFiles: number;
+  /** Addresses the listeners of Kafka can bind to besides 0.0.0.0; missing before 0.5.0. */
+  addresses?: string[];
 }
 
 export interface AgentNode {
