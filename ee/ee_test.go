@@ -20,6 +20,7 @@ import (
 	"github.com/brokerium/brokerium/internal/config"
 	"github.com/brokerium/brokerium/internal/edition"
 	"github.com/brokerium/brokerium/internal/metrics"
+	"github.com/brokerium/brokerium/internal/nodes"
 	"github.com/brokerium/brokerium/internal/ops"
 )
 
@@ -74,10 +75,13 @@ func TestSetup(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	engine := ops.New(nil, nil, nil, log)
 	deps := Deps{Config: config.Server{License: "brk-lic-1.x.y"}, Clusters: cluster.New(nil, nil, log), Engine: engine,
-		Sampler: metrics.NewSampler(time.Minute), Log: log}
+		Sampler: metrics.NewSampler(time.Minute), Log: log, Nodes: &nodes.Manager{}}
 	exts, err := Setup(ctx, deps)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if deps.Nodes.NewClusters == nil {
+		t.Error("Setup did not let new clusters start with a configuration")
 	}
 	for _, typ := range []string{"copy-messages", "change-replication-factor", "alter-topic-configs", "align-broker-configs",
 		"apply-configuration"} {
@@ -85,8 +89,8 @@ func TestSetup(t *testing.T) {
 			t.Errorf("Setup did not register the operation type %s", typ)
 		}
 	}
-	if len(exts) != 7 {
-		t.Errorf("Setup returned %d extensions, want 7", len(exts))
+	if len(exts) != 8 {
+		t.Errorf("Setup returned %d extensions, want 8", len(exts))
 	}
 	m := edition.CurrentManager()
 	if m == nil {

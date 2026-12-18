@@ -3,6 +3,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,27 @@ import (
 	"github.com/brokerium/brokerium/internal/provider/docker"
 	"github.com/brokerium/brokerium/internal/store"
 )
+
+type valueProblems struct{ problems []string }
+
+func (e valueProblems) Error() string    { return "the values have problems" }
+func (valueProblems) Code() string       { return "invalid_configuration" }
+func (e valueProblems) ProblemList() any { return e.problems }
+
+func TestPlanErrorWithProblems(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	writePlanError(rec, fmt.Errorf("planning: %w", valueProblems{problems: []string{"num.partitions"}}))
+	var body struct {
+		Error    struct{ Code, Message string } `json:"error"`
+		Problems []string                       `json:"problems"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusBadRequest ||
+		body.Error.Code != "invalid_configuration" || body.Error.Message != "planning: the values have problems" ||
+		len(body.Problems) != 1 || body.Problems[0] != "num.partitions" {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
 
 func TestOperationErrors(t *testing.T) {
 	t.Parallel()

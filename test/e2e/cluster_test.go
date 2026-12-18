@@ -21,6 +21,15 @@ const labKafkaVersion = "4.3.1"
 // nodes and registration when the test ends, unless BROKERIUM_E2E_KEEP=1.
 func dockerCluster(t *testing.T, c *client, name string, params map[string]any) string {
 	t.Helper()
+	id := dockerRegistration(t, c, name)
+	c.run(id, name, "bootstrap-cluster", params, 6*time.Minute)
+	return id
+}
+
+// dockerRegistration registers a Docker lab cluster without nodes and deletes its nodes and
+// registration when the test ends, unless BROKERIUM_E2E_KEEP=1.
+func dockerRegistration(t *testing.T, c *client, name string) string {
+	t.Helper()
 	var v struct {
 		Cluster struct {
 			ID string `json:"id"`
@@ -43,7 +52,6 @@ func dockerCluster(t *testing.T, c *client, name string, params map[string]any) 
 		}
 		c.must(http.StatusNoContent, "DELETE", "/api/v1/clusters/"+id, nil, nil)
 	})
-	c.run(id, name, "bootstrap-cluster", params, 6*time.Minute)
 	return id
 }
 

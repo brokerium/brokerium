@@ -103,6 +103,9 @@ api -d '{"type": "bootstrap-cluster", "params": {"version": "4.3.1", "nodes": [
 - `rack` defaults to the rack of the host; `quorum` is `dynamic` (default) or `static`.
 - `version` defaults to the Kafka release the server gives new clusters, `defaultKafkaVersion`
   in `GET /api/v1/server`; the dashboard proposes it too.
+- With Brokerium Enterprise, `configuration` and `kafkaClusterId` set the Kafka configuration and
+  the cluster id that the nodes start with, see
+  [settings and cluster id of new clusters](#settings-and-cluster-id-of-new-clusters).
 - The plan lists the hosts with their node ids, racks and advertised hosts. Confirm it with
   `POST /api/v1/operations/<operation id>/confirm`. Afterwards the cluster connects to the
   advertised hosts of its brokers.
@@ -197,8 +200,10 @@ and the authorizer) it sets these values; Kafka applies its own defaults to ever
 The replication factor and the minimum of in-sync replicas follow from the number of brokers when
 the cluster is created and are kept in its settings (`replicationFactor`, `minIsr`), like the heaps
 (`brokerHeap`, `controllerHeap`). The values of the Docker column keep lab clusters small and fast.
-With Brokerium Enterprise, the [Configuration](configuration.md) tab shows these defaults and
-changes any of them; the Community edition keeps writing a configuration set there.
+With Brokerium Enterprise, a new cluster can start with other values
+([settings and cluster id of new clusters](#settings-and-cluster-id-of-new-clusters)), and the
+[Configuration](configuration.md) tab shows these defaults and changes any of them; the Community
+edition keeps writing a configuration set there.
 
 Up to 0.4.0, agent clusters got the values of the lab too: 6 partitions for new topics, no initial
 rebalance delay, 16 MiB segments and a heap of 512 MB (384 MB for controllers). From 0.5.0 new
@@ -209,6 +214,30 @@ configuration of every agent cluster with nodes and keeps the lab heaps in its s
 next restart changes nothing. Docker clusters keep their values, and the reliability values do not
 change for any cluster. To move an older agent cluster to the defaults of Kafka, remove these
 values in the Configuration tab, which plans a rolling restart.
+
+### Settings and cluster id of new clusters
+
+With Brokerium Enterprise (feature `configuration`), **Create on hosts with agents** and **Create in
+Docker** have a **Kafka configuration** section with the sections of the Configuration tab, the heap
+and all keys of the chosen Kafka release. Empty fields keep the defaults above, greyed with their
+source; the replication values follow the brokers chosen in the form. **Cluster id** sets the id
+that `kafka-storage format` writes on every node instead of a generated one. The plan lists the
+cluster id and the values, saves the values as the first revision of the configuration and only then
+configures the nodes, so they start with them. Through the API, `bootstrap-cluster` takes them as
+`configuration` and `kafkaClusterId`:
+
+```bash
+api -d '{"type": "bootstrap-cluster", "params": {"controllers": 3, "brokers": 3, "version": "4.4.0",
+      "kafkaClusterId": "MkU3OEVBNTcwNTJENDM2Qg",
+      "configuration": {"cluster": {"num.partitions": "12", "log.retention.ms": "259200000"},
+                        "brokerHeap": "-Xms2g -Xmx2g"}}}' \
+  https://brokerium.example.com/api/v1/clusters/<cluster id>/operations
+```
+
+The configuration is checked like a change in the Configuration tab, and a cluster id needs the form
+of Kafka's ids and must not belong to a cluster Brokerium knows
+([new clusters](configuration.md#new-clusters)). The Community edition refuses both with 403
+`license_required`; its clusters start with the defaults above and a generated id.
 
 ## Amazon MSK
 

@@ -62,8 +62,22 @@ func (a *OperationsAPI) handlePlan(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, op)
 }
 
+// problemsError is an error about single values of the parameters of a plan, such as values of a
+// Kafka configuration; the answer lists the problems next to the error.
+type problemsError interface {
+	error
+	Code() string
+	ProblemList() any
+}
+
 func writePlanError(w http.ResponseWriter, err error) {
+	var problems problemsError
 	switch {
+	case errors.As(err, &problems):
+		WriteJSON(w, http.StatusBadRequest, map[string]any{
+			"error":    map[string]string{"code": problems.Code(), "message": err.Error()},
+			"problems": problems.ProblemList(),
+		})
 	case errors.Is(err, store.ErrNotFound):
 		WriteStoreError(w, err)
 	case errors.Is(err, edition.ErrLicenseRequired):

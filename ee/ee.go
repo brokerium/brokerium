@@ -71,6 +71,9 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	d.Engine.Register(problems.OperationTypes(), problems.StepKinds())
 	settings := &configuration.Service{Store: d.Store, Clusters: d.Clusters, Engine: d.Engine}
 	d.Engine.Register(settings.OperationTypes(), settings.StepKinds())
+	if d.Nodes != nil {
+		d.Nodes.NewClusters = settings
+	}
 	exts := []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},

@@ -451,6 +451,17 @@ export interface BootstrapNode {
   rack?: string;
 }
 
+/** The Kafka configuration that a new cluster starts with; empty values keep the defaults. */
+export interface StartConfiguration {
+  /** Values of broker keys for the whole cluster. */
+  cluster?: Record<string, string>;
+  /** Values of dynamic keys for single brokers, by node id. */
+  brokers?: Record<string, Record<string, string>>;
+  /** Heap options such as "-Xms1g -Xmx1g". */
+  brokerHeap?: string;
+  controllerHeap?: string;
+}
+
 /**
  * Params per operation type (body of POST /clusters/{id}/operations: {type, params}).
  * The server always returns a 'planned' operation; POST /operations/{id}/confirm starts it.
@@ -495,6 +506,10 @@ export interface OperationParams {
     quorum?: 'dynamic' | 'static';
     portBase?: number;
     nodes?: BootstrapNode[];
+    /** Brokerium Enterprise: the Kafka configuration that the nodes start with. */
+    configuration?: StartConfiguration;
+    /** Brokerium Enterprise: the id that the storage of every node is formatted with. */
+    kafkaClusterId?: string;
   };
   'destroy-cluster': Record<string, never>;
   'scale-node-pool': { pool: string; replicas: number };
