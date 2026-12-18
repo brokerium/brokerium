@@ -130,7 +130,7 @@ func changeSteps(p *ops.Planner, change *nodes.ListenerChange) ([]ops.StepSpec, 
 		restarts += len(ph.Restart)
 		label := fmt.Sprintf("Phase %d (%s): ", i+1, ph.Phase)
 		if ph.Phase == nodes.PhaseSwitch && change.Controller != "" {
-			steps = append(steps, ops.StepSpec{Name: label + "check that every voter announces " + change.Controller,
+			steps = append(steps, ops.StepSpec{Name: label + "Check that every voter announces " + change.Controller,
 				Kind: nodes.KindWaitVoters, Args: nodes.VotersArgs{Listener: change.Controller}})
 		}
 		if ph.Phase != nodes.PhaseResume {
@@ -138,21 +138,28 @@ func changeSteps(p *ops.Planner, change *nodes.ListenerChange) ([]ops.StepSpec, 
 			if ph.Phase == nodes.PhaseRegister {
 				args.Registration = &nodes.ListenerTarget{Listeners: change.To, Security: change.Security}
 			}
-			steps = append(steps, ops.StepSpec{Name: label + title, Kind: nodes.KindSaveListeners, Args: args})
+			steps = append(steps, ops.StepSpec{Name: label + capitalize(title), Kind: nodes.KindSaveListeners, Args: args})
 		}
 		if ph.Phase == nodes.PhaseRegister && (!docker || len(ph.Restart) == 0) {
-			steps = append(steps, ops.StepSpec{Name: label + "check the cluster over the new connection", Kind: ops.KindHealthGate,
+			steps = append(steps, ops.StepSpec{Name: label + "Check the cluster over the new connection", Kind: ops.KindHealthGate,
 				Args: ops.HealthGateArgs{}})
 		}
 		for _, st := range nodes.RestartSteps(p, ph.Restart, false) {
 			st.Name = label + st.Name
 			steps = append(steps, st)
 		}
-		steps = append(steps, ops.StepSpec{Name: label + "mark the listeners applied", Kind: nodes.KindSaveListeners,
+		steps = append(steps, ops.StepSpec{Name: label + "Mark the listeners applied", Kind: nodes.KindSaveListeners,
 			Args: nodes.ListenerArgs{Phase: ph.Phase, Applied: true}})
 		prev = ph.Listeners
 	}
 	return steps, docs, restarts
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // phaseTitle says what a phase changes.
@@ -185,6 +192,9 @@ func phaseTitle(prev nodes.Listeners, ph nodes.ListenerPhase, change *nodes.List
 		}
 		return "switch " + strings.Join(parts, " and ")
 	case nodes.PhaseRegister:
+		if change.Controller != "" {
+			return "move the connections of Brokerium to " + change.Registration + " and to the controllers on " + change.Controller
+		}
 		return "move the connection of Brokerium to " + change.Registration
 	case nodes.PhaseRemove:
 		removed := slices.Clone(change.Leaving)

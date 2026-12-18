@@ -421,7 +421,7 @@ func (m *Manager) PlanListenerChange(ctx context.Context, p *ops.Planner, to Lis
 			"add SCRAM users in the Security tab", strings.Join(plan.added, ", "))
 	}
 	if plan.moves {
-		if err := checkControllerMove(p, docker, s, mn); err != nil {
+		if err := checkControllerMove(p, docker && !m.Cfg.ServerInContainer, s, mn); err != nil {
 			return nil, err
 		}
 	}
@@ -473,12 +473,15 @@ func (m *Manager) connectionMoves(c *store.Cluster, mn managed, to Listeners, se
 	return (cs == nil) != (s.ControllerSecurity == nil) || (cs != nil && *cs != *s.ControllerSecurity), nil
 }
 
-// checkControllerMove refuses to move the controller listener where the quorum cannot follow.
-func checkControllerMove(p *ops.Planner, docker bool, s Settings, mn managed) error {
+// checkControllerMove refuses to move the controller listener where the quorum or Brokerium
+// cannot follow; published tells that Brokerium reaches the controllers through the ports that
+// Docker nodes publish on localhost.
+func checkControllerMove(p *ops.Planner, published bool, s Settings, mn managed) error {
 	switch {
-	case docker:
+	case published:
 		return errors.New("listeners.controller: the nodes of Docker clusters publish the controller listener on localhost at the port " +
-			"they were created with, so it stays; create the cluster with the controller listener you want")
+			"they were created with, which Brokerium reaches them on from outside the lab network, so it stays; create the cluster " +
+			"with the controller listener you want")
 	case s.Quorum == "static":
 		return errors.New("listeners.controller: the voters of a static quorum and their addresses are fixed in controller.quorum.voters " +
 			"of every node; migrate the quorum to a dynamic one first (Migrate to dynamic quorum), then move the controller listener")
@@ -566,19 +569,19 @@ func (m *Manager) listenerChange(c *store.Cluster, nodes []*store.Node, cur List
 	if restarts == 0 && len(out.Phases) == 1 && cur.Transition == nil {
 		return nil, errors.New("nothing to change: the cluster has these listeners and users already")
 	}
-	out.Warnings = listenerChangeWarnings(cur, to, sec, plan, c.Provider == store.ProviderDocker)
+	out.Warnings = listenerChangeWarnings(cur, curSec, to, sec, plan, c.Provider == store.ProviderDocker)
 	return out, nil
 }
 
 // listenerChangeWarnings explain what the operator and the clients of a cluster do during a change.
-func listenerChangeWarnings(cur, to Listeners, sec Security, plan listenerPlan, docker bool) []string {
+func listenerChangeWarnings(cur Listeners, curSec Security, to Listeners, sec Security, plan listenerPlan, docker bool) []string {
 	var out []string
 	if len(plan.leaving) > 0 {
 		out = append(out, fmt.Sprintf("clients outside Brokerium move to the new listeners between the first and the last phase: "+
 			"%s stay until the last phase removes them", strings.Join(plan.leaving, ", ")))
 	}
-	canIssue := sec.Certificates != CertificatesNodes
-	if slices.Contains(cur.superUsers(canIssue), superAnonymous) && !slices.Contains(to.superUsers(canIssue), superAnonymous) {
+	canIssue, curIssue := sec.Certificates != CertificatesNodes, curSec.Certificates != CertificatesNodes
+	if slices.Contains(cur.superUsers(curIssue), superAnonymous) && !slices.Contains(to.superUsers(canIssue), superAnonymous) {
 		out = append(out, "User:ANONYMOUS stays a super user until the last phase, so that clients without authentication keep working "+
 			"until they have moved; after it, clients authenticate and need ACLs")
 	}
@@ -593,7 +596,7 @@ func listenerChangeWarnings(cur, to Listeners, sec Security, plan listenerPlan, 
 		out = append(out, fmt.Sprintf("the voters announce %s to the quorum when they restart (UpdateRaftVoter, KIP-853); the nodes switch "+
 			"to it only after every voter has", to.Controller.Name))
 	}
-	if docker && slices.ContainsFunc(plan.states, func(st listenerState) bool { return st.phase == PhaseRegister }) {
+	if docker && !sameListener(cur.published(curIssue), to.published(canIssue)) {
 		out = append(out, "Docker nodes publish the listener Brokerium connects to as EXTERNAL on localhost: it gets the security of the "+
 			"new listener when Brokerium switches, and Brokerium reaches each broker again once it has restarted")
 	}
