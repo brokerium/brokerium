@@ -32,6 +32,9 @@ type ClusterSecrets struct {
 	// CAKeyPEM is the key of an operator CA, whose certificate is the CA certificate of the
 	// material.
 	CAKeyPEM string `json:"caKeyPem,omitempty"`
+	// Properties are entries of server.properties that hold secrets by agent node id: those a
+	// takeover kept from the operator's configuration (ADR 0028).
+	Properties map[string]map[string]string `json:"properties,omitempty"`
 }
 
 // SecurityMaterial is the security material of a cluster: the CA certificates its listeners trust

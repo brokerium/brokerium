@@ -51,7 +51,7 @@ func renderNode(c *store.Cluster, cfg *store.KafkaConfiguration, role string) (m
 		host = NodeName(c.Name, role, id)
 	}
 	p := renderProperties(s, docker, role, host, defaultDirs, id, rack, "dynamic", "kafka-c1.example.net:9093")
-	configure(p, valuesFor(cfg, role, id))
+	configure(p, valuesFor(cfg, id))
 	return p, heap
 }
 
@@ -192,8 +192,8 @@ func TestRenderConfiguration(t *testing.T) {
 	if ctrl["log.retention.ms"] != "86400000" || ctrl["node.id"] != "1" {
 		t.Errorf("controller: log.retention.ms %q, node.id %q", ctrl["log.retention.ms"], ctrl["node.id"])
 	}
-	if v, ok := ctrl["num.io.threads"]; ok {
-		t.Errorf("a controller renders the value of broker 1: num.io.threads=%s", v)
+	if ctrl["num.io.threads"] != "4" {
+		t.Errorf("controller 1 renders num.io.threads=%q, not its own value 4", ctrl["num.io.threads"])
 	}
 }
 

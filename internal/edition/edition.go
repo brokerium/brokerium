@@ -38,6 +38,9 @@ const (
 	Configuration = "configuration"
 	// Security chooses the listeners, TLS and SASL of the clusters Brokerium creates (ADR 0026).
 	Security = "security"
+	// NodeTakeover takes over the configuration, the Kafka installation and the unit of adopted
+	// nodes (ADR 0028).
+	NodeTakeover = "node-takeover"
 )
 
 // Catalog lists the features of Brokerium Enterprise.
@@ -49,6 +52,7 @@ var Catalog = []Feature{
 		"explanations and planned fixes such as changing the replication factor."},
 	{ID: Configuration, Title: "Configuration", Description: "Kafka configuration with the defaults of every release, planned changes and consumer group tools."},
 	{ID: Security, Title: "Security", Description: "Listeners, ports, bind addresses, TLS and SASL for the clusters Brokerium creates."},
+	{ID: NodeTakeover, Title: "Node takeover", Description: "Takeover of existing nodes: their configuration, Kafka installation and unit, and upgrade hints."},
 }
 
 // Lookup returns the catalog entry of a feature.
