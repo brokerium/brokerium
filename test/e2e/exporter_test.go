@@ -51,7 +51,7 @@ func TestEnterpriseJMXExporter(t *testing.T) {
 			continue
 		}
 		if status, raw := c.send("POST", "/api/v1/clusters/"+s.Cluster.ID+"/operations", map[string]any{"type": "install-jmx-exporter",
-			"params": map[string]any{}}); status < 400 || !strings.Contains(string(raw), "do not run brokerium-agent") {
+			"params": map[string]any{}}); status < 400 || !strings.Contains(string(raw), "requires [restartNodes]") {
 			t.Errorf("installing the exporter on alpha, whose brokers run no agent: %d %s", status, raw)
 		}
 	}
