@@ -368,7 +368,7 @@ jobs:
         run: |
           scenarios=$(go test -tags e2e,enterprise -list . ./test/e2e)
           missing=$(grep '^Test' <<< "$scenarios" |
-            grep -vxE "$API_SCENARIOS|$PROXY_SCENARIOS|$DOCKER_SCENARIOS|$OTHER_SCENARIOS|$ENTERPRISE_SCENARIOS" || true)
+            grep -vxE "$API_SCENARIOS|$PROXY_SCENARIOS|$DOCKER_SCENARIOS|$ZOOKEEPER_SCENARIOS|$OTHER_SCENARIOS|$ENTERPRISE_SCENARIOS" || true)
           if [ -n "$missing" ]; then
             echo "::error::Scenarios that no job of e2e.yml runs: $(tr '\n' ' ' <<< "$missing")"
             exit 1
