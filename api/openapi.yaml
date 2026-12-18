@@ -1225,6 +1225,103 @@ paths:
           schema: { type: string, enum: [SCRAM-SHA-256, SCRAM-SHA-512] }
       responses:
         "204": { description: Deleted. }
+  /api/v1/clusters/{id}/security:
+    get:
+      tags: [security]
+      summary: Listeners, connection and certificates of a cluster Brokerium runs
+      description: >-
+        Brokerium Enterprise, feature `security`. Role: viewer. The listeners and security choices
+        of a Docker or agent cluster (the defaults of Apache Kafka unless `custom`), the listener
+        Brokerium connects to, the CA its TLS listeners trust and the certificates of its nodes.
+        Clusters whose nodes Brokerium does not run answer 409 `not_managed`.
+      parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+      responses:
+        "200":
+          description: The security of the cluster.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterSecurityView" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/security/uploads:
+    put:
+      tags: [security]
+      summary: Upload passwords, a CA or node certificates for the listeners of a cluster
+      description: >-
+        Brokerium Enterprise, feature `security`. Role: operator. What `security` of
+        `bootstrap-cluster` refers to, sealed in the database: the passwords of the SASL users of
+        a new cluster, a CA certificate with its key that issues the certificates of the nodes
+        (`certificates: ca`), or without a key the CA certificates that issued the certificates of
+        single agent nodes (`certificates: nodes`), and those certificates with their keys. Users
+        and the CA belong to clusters without Kafka nodes; certificates of nodes can be replaced
+        later, and running nodes load them without a restart. Audited as
+        `cluster.security.uploads` with names and subjects, never secrets. Refused uploads answer
+        400 `invalid_upload`.
+      parameters:
+        - { $ref: "#/components/parameters/ClusterId" }
+        - { $ref: "#/components/parameters/CSRF" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecurityUpload" }
+      responses:
+        "200":
+          description: The security of the cluster after the upload.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterSecurityView" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/security/ca.pem:
+    get:
+      tags: [security]
+      summary: CA certificate for the clients of a cluster
+      description: >-
+        Brokerium Enterprise, feature `security`. Role: viewer. The PEM certificates that the TLS
+        listeners of the cluster are issued by, as a download for the truststores of clients.
+        Clusters without TLS listeners answer 409 `no_tls`.
+      parameters: [{ $ref: "#/components/parameters/ClusterId" }]
+      responses:
+        "200":
+          description: PEM-encoded CA certificates.
+          content:
+            application/x-pem-file:
+              schema: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/clusters/{id}/security/renew:
+    post:
+      tags: [security]
+      summary: Renew the certificates of a cluster now
+      description: >-
+        Brokerium Enterprise, feature `security`. Role: operator. Brokerium renews the
+        certificates it issued 30 days before they expire (after two thirds of shorter
+        lifetimes) whatever the license; this renews them all now, writes them to the nodes and
+        makes Kafka load them without a restart by setting the keystore location of each TLS
+        listener again through IncrementalAlterConfigs (KAFKA-7429): brokers through the cluster,
+        controllers through the controller listener. Uploaded certificates of nodes are not
+        renewed; nodes that have not loaded one yet load it. Audited as
+        `cluster.certificates.renew`. Clusters without TLS listeners answer 409 `no_tls`.
+      parameters:
+        - { $ref: "#/components/parameters/ClusterId" }
+        - { $ref: "#/components/parameters/CSRF" }
+      responses:
+        "200":
+          description: What happened to the certificate of each node.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  renewals: { type: array, items: { $ref: "#/components/schemas/CertificateRenewal" } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/clusters/{id}/quotas:
     parameters: [{ $ref: "#/components/parameters/ClusterId" }]
     get:
@@ -3066,6 +3163,157 @@ components:
             properties:
               mechanism: { type: string, enum: [SCRAM-SHA-256, SCRAM-SHA-512] }
               iterations: { type: integer, format: int32 }
+    Listener:
+      type: object
+      required: [name, port, protocol]
+      properties:
+        name:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,31}$"
+          description: >-
+            Client listeners: not CONTROLLER, and on Docker clusters not EXTERNAL, the listener
+            their nodes publish on localhost. The controller listener is always CONTROLLER.
+        port: { type: integer, minimum: 1024, maximum: 65535 }
+        protocol: { type: string, enum: [PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL] }
+        mechanisms:
+          type: array
+          items: { type: string, enum: [PLAIN, SCRAM-SHA-256, SCRAM-SHA-512] }
+          description: >-
+            SASL_PLAINTEXT and SASL_SSL listeners only. The controller listener offers PLAIN only:
+            controllers cannot check SCRAM credentials, which live in the metadata log they have
+            not read yet when they connect to each other (KAFKA-15513).
+        clientAuth:
+          type: string
+          enum: [none, requested, required]
+          description: >-
+            TLS listeners: whether clients present certificates, as `ssl.client.auth`; `none` by
+            default. An SSL controller listener requires them.
+    Listeners:
+      type: object
+      required: [clients, interBroker, controller]
+      properties:
+        clients:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: { $ref: "#/components/schemas/Listener" }
+          description: The listeners of brokers and combined nodes, each on its own port.
+        interBroker: { type: string, description: The client listener that brokers connect to each other on. }
+        controller:
+          allOf:
+            - { $ref: "#/components/schemas/Listener" }
+          description: The listener of controllers and combined nodes; brokers reach the controllers on it.
+        bind:
+          type: object
+          additionalProperties: { type: string }
+          description: >-
+            Agent clusters: the address that the listeners of a node bind to instead of 0.0.0.0,
+            by id of the agent node; one of the `addresses` that its agent reports in its host
+            facts. Nodes advertise their advertised host either way.
+    ListenerSecurity:
+      type: object
+      properties:
+        certificates:
+          type: string
+          enum: [brokerium, ca, nodes]
+          default: brokerium
+          description: >-
+            Where the certificates of TLS listeners come from: the Kafka CA of the installation,
+            an uploaded CA with its key, or an uploaded certificate per agent node.
+        allowEveryoneIfNoAcl:
+          type: boolean
+          description: >-
+            Keeps `allow.everyone.if.no.acl.found=true` although a client listener authenticates;
+            `false` by default then.
+        users:
+          type: array
+          items: { type: string }
+          description: >-
+            SASL users the cluster starts with besides those of Brokerium, whose passwords are
+            uploaded first; not starting with `brokerium-`.
+    ClusterSecurityView:
+      type: object
+      required: [custom, listeners, security, registration, ca, certificates, uploadedUsers]
+      properties:
+        custom: { type: boolean, description: Whether the listeners were chosen when the cluster was created. }
+        listeners: { $ref: "#/components/schemas/Listeners" }
+        security: { $ref: "#/components/schemas/ListenerSecurity" }
+        registration:
+          type: object
+          description: The connection of Brokerium to the cluster.
+          properties:
+            listener: { type: string }
+            bootstrapServers: { type: array, items: { type: string } }
+            protocol: { type: string, enum: [PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL] }
+            saslMechanism: { type: string }
+            username: { type: string }
+        ca:
+          type: [object, "null"]
+          description: The CA that the TLS listeners trust; null without TLS listeners.
+          properties:
+            subject: { type: string }
+            notAfter: { type: string, format: date-time }
+            issues: { type: boolean, description: Whether Brokerium issues certificates with it. }
+        certificates: { type: array, items: { $ref: "#/components/schemas/CertificateStatus" } }
+        uploadedUsers:
+          type: array
+          items: { type: string }
+          description: Users whose passwords have been uploaded, never the passwords.
+    CertificateStatus:
+      type: object
+      properties:
+        node: { type: string, description: The name of the node. }
+        nodeId: { type: [integer, "null"] }
+        subject: { type: string }
+        names: { type: array, items: { type: string }, description: Subject alternative names. }
+        notAfter: { type: string, format: date-time }
+        renewAt:
+          type: [string, "null"]
+          format: date-time
+          description: When Brokerium renews it; null for uploaded certificates.
+        uploaded: { type: boolean }
+        reloadPending: { type: boolean, description: The node has not loaded it yet. }
+    CertificateRenewal:
+      type: object
+      properties:
+        node: { type: string, description: "The name of the node, or Brokerium for its own client certificate." }
+        notAfter: { type: string, format: date-time }
+        renewed: { type: boolean }
+        loaded: { type: boolean }
+        error: { type: string }
+    PEMPair:
+      type: object
+      required: [certificatePem]
+      properties:
+        certificatePem: { type: string }
+        keyPem: { type: string, format: password }
+    SecurityUpload:
+      type: object
+      writeOnly: true
+      properties:
+        users:
+          type: array
+          items:
+            type: object
+            required: [name, password]
+            properties:
+              name: { type: string }
+              password: { type: string, format: password }
+        ca:
+          allOf:
+            - { $ref: "#/components/schemas/PEMPair" }
+          description: >-
+            With `keyPem` the CA that issues the certificates of the nodes, without it the CA
+            certificates that issued uploaded certificates of nodes.
+        nodeCertificates:
+          type: array
+          items:
+            allOf:
+              - { $ref: "#/components/schemas/PEMPair" }
+              - type: object
+                required: [node, keyPem]
+                properties:
+                  node: { type: string, description: Id of the agent node. }
     QuotaEntity:
       type: object
       required: [type]
@@ -3210,9 +3458,31 @@ components:
             controller in one process: they are voters and brokers, and the plan warns about them.
             The cluster connects to the advertised hosts of its brokers afterwards. With Brokerium
             Enterprise, feature `configuration`, the cluster can start with a Kafka configuration and
-            a cluster id of your choice; other builds and licenses answer 403 `license_required` for
-            them.
+            a cluster id of your choice, and with the feature `security` with listeners, TLS and
+            SASL of your choice; other builds and licenses answer 403 `license_required` for them.
           properties:
+            listeners:
+              description: >-
+                The listeners of the nodes instead of those of Apache Kafka, PLAINTEXT on 9092 for
+                clients and brokers and on 9093 for controllers. Docker clusters keep publishing
+                the listener Brokerium connects to on localhost, as EXTERNAL from `portBase`, so
+                their ports stay outside `portBase` to `portBase`+999. With TLS Brokerium issues a
+                certificate per node with its advertised host, its host name and the addresses of
+                its host; with SASL it creates SCRAM users for itself and the brokers when the
+                storage is formatted (KIP-900) and keeps PLAIN users in the JAAS configuration of
+                the listener. With authentication `super.users` lists Brokerium, the brokers and
+                the certificate principals of the nodes, and the plan warns about listeners left
+                without it. Afterwards the connection of the cluster in Brokerium moves to the
+                listener it can authenticate on best: SASL with TLS, TLS with a client
+                certificate, SASL, SCRAM before PLAIN.
+              allOf:
+                - { $ref: "#/components/schemas/Listeners" }
+            security:
+              description: >-
+                Certificates, authorization and SASL users of the listeners; what it refers to is
+                uploaded first through PUT /clusters/{id}/security/uploads.
+              allOf:
+                - { $ref: "#/components/schemas/ListenerSecurity" }
             configuration:
               description: >-
                 The Kafka configuration the nodes start with, checked like PUT
