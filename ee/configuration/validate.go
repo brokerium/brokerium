@@ -197,7 +197,7 @@ func normalize(key kafkaconfig.Key, raw string) (string, error) {
 		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
 			return "", errors.New("must be a number such as 0.5")
 		}
-		return strconv.FormatFloat(f, 'g', -1, 64), nil
+		return javaDouble(f), nil
 	case "list":
 		if v == "" {
 			return "", nil
@@ -215,6 +215,24 @@ func normalize(key kafkaconfig.Key, raw string) (string, error) {
 		}
 	}
 	return v, nil
+}
+
+// javaDouble writes a number as Double.toString of Java, the form in which Kafka reports doubles:
+// 0.5, 1.0, 1.048576E8.
+func javaDouble(f float64) string {
+	if abs := math.Abs(f); abs == 0 || (abs >= 1e-3 && abs < 1e7) {
+		s := strconv.FormatFloat(f, 'f', -1, 64)
+		if !strings.Contains(s, ".") {
+			s += ".0"
+		}
+		return s
+	}
+	mantissa, exp, _ := strings.Cut(strconv.FormatFloat(f, 'E', -1, 64), "E")
+	if !strings.Contains(mantissa, ".") {
+		mantissa += ".0"
+	}
+	e, _ := strconv.Atoi(exp)
+	return mantissa + "E" + strconv.Itoa(e)
 }
 
 func integer(v string, bits int) (string, error) {
