@@ -16,6 +16,7 @@ import type {
   TopicTab,
 } from '../lib/edition';
 import { ClusterDefaultsAction } from './brokers/ClusterDefaultsAction';
+import { MoveLogDirsAction } from './brokers/MoveLogDirsAction';
 import { ConfigurationPlanView } from './configuration/ConfigurationPlanView';
 import { NewClusterPlanView } from './configuration/NewClusterPlanView';
 import { CONFIGURATION, MESSAGE_TOOLS, MONITORING, PROBLEMS, SECURITY } from './features';
@@ -81,6 +82,7 @@ export const groupActions: GroupAction[] = [
 
 export const brokersTabActions: BrokersTabAction[] = [
   { feature: CONFIGURATION, label: 'Cluster defaults', Component: ClusterDefaultsAction },
+  { feature: CONFIGURATION, label: 'Log directories', Component: MoveLogDirsAction },
 ];
 
 export const securityPanels: SecurityPanel[] = [
