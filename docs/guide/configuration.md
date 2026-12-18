@@ -87,6 +87,44 @@ The tab marks refused values in red. Kafka checks the dynamic changes too while 
 (IncrementalAlterConfigs with `validateOnly`) and refuses values it does not take, such as an
 unknown `compression.type`.
 
+## New clusters
+
+**Add cluster → Create on hosts with agents** and **Create in Docker**
+([Clusters and providers](clusters.md#settings-and-cluster-id-of-new-clusters)) have a **Kafka
+configuration** section: the sections of the tab (storage and retention, log cleaner, threads and
+socket buffers, topic and group defaults), the heap and all keys of the Kafka release chosen in the
+form, from 4.2.0. Every empty field shows the default that the new cluster gets, greyed with its
+source: the default of the release, the reliability default of Brokerium for the brokers of the form
+(a replication factor of 3 or the number of brokers, a minimum of 2 in-sync replicas or 1, the same
+for the internal topics, `auto.create.topics.enable=false`) or, for Docker clusters, the value of the
+lab. Paths and listeners follow from the hosts. The form checks the values like the tab and marks in
+red what the server refuses when the plan is made; the plan lists the cluster id and every value.
+
+`bootstrap-cluster` takes the configuration as `configuration`, with `cluster`, `brokers` (by the node
+ids of the new brokers), `brokerHeap` and `controllerHeap` as in PUT of the configuration API, and
+checks it in the same way against the catalog of the release. Static keys and the heap are allowed,
+since Brokerium writes the `server.properties` of every node, and replication factors go up to the
+number of brokers and combined nodes of the new cluster. The plan saves the configuration as
+revision 1, audited as `cluster.configuration`, before it configures the first node, so the nodes
+start with it; `details.configuration` of the plan lists it. Afterwards the tab shows and changes it
+like the configuration of any other cluster.
+
+### Cluster id
+
+**Cluster id**, `kafkaClusterId` of `bootstrap-cluster`, replaces the generated id that
+`kafka-storage format` writes on every node. Brokerium takes ids in the form in which Kafka writes
+its own:
+
+- 22 characters of unpadded base64url (`A`-`Z`, `a`-`z`, `0`-`9`, `-` and `_`) that encode 16 bytes,
+  as `kafka-storage random-uuid` prints them, so the last character is `A`, `Q`, `g` or `w`;
+- not one of the ids Kafka reserves: the zero id `AAAAAAAAAAAAAAAAAAAAAA` and
+  `AAAAAAAAAAAAAAAAAAAAAQ`, the id of the metadata topic;
+- not the id of a cluster Brokerium knows, registered or created by it, and not the id of the Kafka
+  data that a host keeps.
+
+The dice next to the field generates an id. Refused ids answer 400 `invalid_configuration` with a
+problem of the key `kafkaClusterId`.
+
 ## Plans
 
 `apply-configuration` compares the configuration with what the brokers report and changes only
@@ -134,15 +172,21 @@ may also revert dynamic values it does not have.
 | `PUT /api/v1/clusters/{id}/configuration` | Replaces the configuration (`cluster`, `brokers` by node id, `brokerHeap`, `controllerHeap`) with the `revision` it was loaded with and plans it. Role operator. |
 | `PATCH /api/v1/clusters/{id}/configuration` | Like PUT for the stored configuration with these changes: a value sets a key, `null` removes it, `null` for a broker removes all its values, `null` for a heap returns to the default. |
 | `GET /api/v1/clusters/{id}/configuration/catalog` | The broker and topic keys of the catalog of the release of the cluster. Role viewer. |
+| `GET /api/v1/configuration/new-cluster?version=4.4.0&provider=docker&brokers=3` | The keys of the catalog of a release with the defaults that a new Docker or agent cluster with that many brokers and combined nodes gets, as the creation forms show them. Role viewer. |
+| `POST /api/v1/clusters/{id}/operations` with `bootstrap-cluster` | Creates the nodes of a cluster; `configuration` and `kafkaClusterId` in its parameters set the configuration and the cluster id they start with ([new clusters](#new-clusters)). |
 
 PUT and PATCH answer 201 with the planned operation, which `POST /api/v1/operations/{op}/confirm`
 starts; with `dryRun` they answer 200 with the plan only. Refused values answer 400
 `invalid_configuration` with a `problems` list (the key, the broker for values of single brokers and
-the message); values that Kafka refuses answer 400 `plan_failed`.
+the message), and so do plans of `bootstrap-cluster` with refused values or a refused cluster id;
+values that Kafka refuses answer 400 `plan_failed`. The Community edition and licenses without the
+feature refuse the configuration and the cluster id of `bootstrap-cluster` with 403
+`license_required`.
 
 ## Audit
 
 The audit log records the plan (`cluster.configuration.plan`), the confirmation
 (`operation.confirm`), the saved configuration with the keys it set and removed and its revision
 (`cluster.configuration`) and every IncrementalAlterConfigs (`broker.configs`, for the cluster or a
-broker).
+broker). The configuration of a new cluster is in the parameters of its plan (`operation.plan`) and
+in `cluster.configuration` of the step that saves it, with the operation and revision 1.

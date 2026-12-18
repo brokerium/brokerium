@@ -67,15 +67,30 @@ retention, threads, buffers or topic defaults when they create a cluster.
 - **Dashboard.** A Configuration tab with sections: storage and retention, log cleaner, threads
   and socket buffers, topic and group defaults (`auto.create.topics.enable`, `num.partitions`,
   `group.initial.rebalance.delay.ms`), heap, paths, listeners, and a view of all keys of the
-  release with a search. Paths and listeners are read-only until they can change. The creation
-  wizard gets the same sections with the defaults of the chosen version when clusters are created
-  with every setting; until then a new cluster starts with the defaults above. Configuration
+  release with a search. Paths and listeners are read-only until they can change. Configuration
   tables of brokers and topics show the default, the documentation and whether a key is read-only.
-- **Edition.** The catalog, the configuration API, the tab and the wizard sections are the
-  Enterprise feature `configuration`. The configuration itself is data of both editions:
-  Community renders a stored configuration too, so a cluster keeps it when a license ends.
-  Correcting the built-in defaults for agent clusters (Kafka defaults except the reliability
-  values above) is a fix in both editions.
+- **New clusters.** The forms that create agent and Docker clusters get the same sections, the
+  heap and the view of all keys for the chosen version (from 4.2.0), with the defaults the new
+  cluster gets: the reliability values for the brokers of the form and, for Docker clusters, the
+  lab values; paths and listeners follow from the hosts. `bootstrap-cluster` takes the
+  configuration and checks it with the validator of the configuration API against the catalog of
+  that version, with the node ids of the new brokers and static keys and the heap allowed. The
+  plan saves it as revision 1 after the cluster settings and before the first node is
+  configured, so the nodes start with it, and audits it as a saved configuration. Clusters
+  created without one start with the defaults above.
+- **Cluster id.** A new cluster can get a cluster id of the operator's choice instead of a
+  generated one, in the form Kafka writes ids: 16 bytes as the 22 characters of unpadded
+  base64url of `Uuid.toString`, which `kafka-storage format` read with `Uuid.fromString` up to
+  Kafka 3.8 (from 3.9 it stores any string), and none of `Uuid.RESERVED` (the zero id and the id
+  of the metadata topic). Ids that a cluster Brokerium knows already has, or whose data a host
+  keeps, are refused, so that new controllers never start over the metadata of another cluster.
+- **Edition.** The catalog, the configuration API, the tab, the sections of the creation forms
+  and the configuration and cluster id of `bootstrap-cluster` are the Enterprise feature
+  `configuration`; Community code offers the parameters of `bootstrap-cluster` through an
+  extension point and refuses them without it. The configuration itself is data of both
+  editions: Community renders a stored configuration too, so a cluster keeps it when a license
+  ends. Correcting the built-in defaults for agent clusters (Kafka defaults except the
+  reliability values above) is a fix in both editions.
 
 ## Consequences
 
