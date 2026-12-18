@@ -19,6 +19,7 @@ import (
 	"github.com/brokerium/brokerium/ee/messagetools"
 	"github.com/brokerium/brokerium/ee/monitoring"
 	"github.com/brokerium/brokerium/ee/problems"
+	"github.com/brokerium/brokerium/ee/security"
 	"github.com/brokerium/brokerium/internal/api"
 	"github.com/brokerium/brokerium/internal/cluster"
 	"github.com/brokerium/brokerium/internal/config"
@@ -74,7 +75,7 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	if d.Nodes != nil {
 		d.Nodes.NewClusters = settings
 	}
-	return []api.Extension{
+	exts := []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},
 		featureRoutes{feature: edition.Problems, routes: findings.Routes},
@@ -82,7 +83,11 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 		featureRoutes{feature: edition.Configuration, routes: grouptools.Routes},
 		featureRoutes{feature: edition.Configuration, routes: brokerdefaults.Routes},
 		featureRoutes{feature: edition.Configuration, routes: settings.Routes},
-	}, nil
+	}
+	if d.Nodes != nil {
+		exts = append(exts, featureRoutes{feature: edition.Security, routes: (&security.Service{Store: d.Store, Nodes: d.Nodes}).Routes})
+	}
+	return exts, nil
 }
 
 // featureRoutes registers the routes of an Enterprise feature behind its license check.

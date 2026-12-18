@@ -36,6 +36,8 @@ const (
 	// Problems finds risks in clusters (ADR 0023).
 	Problems      = "problems"
 	Configuration = "configuration"
+	// Security chooses the listeners, TLS and SASL of the clusters Brokerium creates (ADR 0026).
+	Security = "security"
 )
 
 // Catalog lists the features of Brokerium Enterprise.
@@ -46,6 +48,7 @@ var Catalog = []Feature{
 	{ID: Problems, Title: "Problems", Description: "Find risky settings, versions and placement in clusters, with " +
 		"explanations and planned fixes such as changing the replication factor."},
 	{ID: Configuration, Title: "Configuration", Description: "Kafka configuration with the defaults of every release, planned changes and consumer group tools."},
+	{ID: Security, Title: "Security", Description: "Listeners, ports, bind addresses, TLS and SASL for the clusters Brokerium creates."},
 }
 
 // Lookup returns the catalog entry of a feature.

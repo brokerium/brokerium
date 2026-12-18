@@ -136,7 +136,7 @@ func TestWipeAndFormatEveryDirectory(t *testing.T) {
 	}
 	cmds.take()
 	k.root = true
-	if _, err := k.Format(context.Background(), "id", agentv1.FormatMode_FORMAT_MODE_JOIN, ""); err != nil {
+	if _, err := k.Format(context.Background(), "id", agentv1.FormatMode_FORMAT_MODE_JOIN, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	calls := cmds.take()

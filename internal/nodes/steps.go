@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,6 +70,10 @@ type NodeArgs struct {
 	TimeoutSeconds     int       `json:"timeoutSeconds,omitempty"`
 	Settings           *Settings `json:"settings,omitempty"`
 	BootstrapServers   []string  `json:"bootstrapServers,omitempty"`
+	// Register moves the connection of a new cluster to the listener Brokerium authenticates on.
+	Register bool `json:"register,omitempty"`
+	// Scram formats the storage of an initial voter with the SCRAM users of the cluster.
+	Scram bool `json:"scram,omitempty"`
 }
 
 // HostsArgs are the arguments of the step that checks the chosen hosts of an agent cluster.
@@ -232,6 +238,11 @@ func (m *Manager) stepSetSettings(ctx context.Context, x *ops.Exec, raw json.Raw
 	if len(a.BootstrapServers) > 0 {
 		c.BootstrapServers = a.BootstrapServers
 	}
+	if a.Register {
+		if err := m.register(ctx, c); err != nil {
+			return nil, fmt.Errorf("moving the connection of Brokerium to the secure listener: %w", err)
+		}
+	}
 	if err := m.Store.UpdateCluster(ctx, c); err != nil {
 		return nil, err
 	}
@@ -377,9 +388,9 @@ func containerPorts(s Settings, role string, id int32) map[int]int {
 	case RoleBroker:
 		return map[int]int{port: port}
 	case RoleCombined:
-		return map[int]int{port: port, 9093: controllerPort(s, role, id)}
+		return map[int]int{port: port, controllerPortOf(s, true): controllerPort(s, role, id)}
 	}
-	return map[int]int{9093: port}
+	return map[int]int{controllerPortOf(s, true): port}
 }
 
 // stepWaitAgent waits until the agent of the node is connected and gives the node its Kafka
@@ -453,19 +464,21 @@ func (m *Manager) quorumFor(ctx context.Context, x *ops.Exec, a NodeArgs) (strin
 		return "", "", err
 	}
 	docker := x.Cluster.Provider == store.ProviderDocker
+	s := settingsOf(x.Cluster)
+	port := controllerPortOf(s, docker)
 	var hosts, voters []string
 	for _, c := range mn.controllers {
 		h := hostOf(docker, c)
 		hosts = append(hosts, h)
-		voters = append(voters, fmt.Sprintf("%d@%s", *c.KafkaNodeID, net.JoinHostPort(h, "9093")))
+		voters = append(voters, fmt.Sprintf("%d@%s", *c.KafkaNodeID, net.JoinHostPort(h, strconv.Itoa(port))))
 	}
 	if len(hosts) == 0 {
 		return "", "", errors.New("the cluster has no managed controllers")
 	}
-	if settingsOf(x.Cluster).Quorum == "static" {
+	if s.Quorum == "static" {
 		return "static", strings.Join(voters, ","), nil
 	}
-	return "dynamic", quorumBootstrap(hosts), nil
+	return "dynamic", quorumBootstrap(hosts, port), nil
 }
 
 // advertised is the host the listeners of node n advertise: its container name on Docker, else
@@ -507,7 +520,19 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	props := renderProperties(s, docker, a.Role, host, dirs, a.NodeID, a.Rack, kind, quorum)
+	bind := ""
+	if !docker {
+		bind = listenersOf(s, docker).Bind[n.ID]
+		if bind != "" && !slices.Contains(hostAddresses(n), bind) {
+			return nil, fmt.Errorf("the agent of %s no longer reports the address %s that its listeners bind to", n.Name, bind)
+		}
+	}
+	security, files, err := m.nodeSecurity(ctx, x.Cluster, n, a.Role, host)
+	if err != nil {
+		return nil, fmt.Errorf("listeners of %s: %w", n.Name, err)
+	}
+	props, secret := renderServer(nodeRender{settings: s, docker: docker, role: a.Role, host: host, bind: bind, dirs: dirs,
+		id: a.NodeID, rack: a.Rack, quorumKind: kind, quorum: quorum, security: security})
 	configure(props, valuesFor(cfg, a.Role, a.NodeID))
 	heap := s.BrokerHeap
 	if a.Role == RoleController {
@@ -515,6 +540,18 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	}
 	if err := agentcfg.Validate(props, heap); err != nil {
 		return nil, fmt.Errorf("configuration of %s: %w", a.Name, err)
+	}
+	if err := agentcfg.Validate(secret, ""); err != nil {
+		return nil, fmt.Errorf("configuration of %s: %w", a.Name, err)
+	}
+	if len(files) > 0 {
+		cmd, err := WriteFilesCommand(n, files, nil)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := m.send(ctx, a, cmd, time.Minute); err != nil {
+			return nil, fmt.Errorf("writing the certificates of %s: %w", n.Name, err)
+		}
 	}
 	e, err := m.exporterOf(ctx, x.Cluster.ID)
 	if err != nil {
@@ -526,13 +563,24 @@ func (m *Manager) stepConfigure(ctx context.Context, x *ops.Exec, raw json.RawMe
 	}
 	limits := LogLimits(cfg)
 	// Agents before 0.5.0 ignore the limits of the log files and LOG_DIR.
-	if _, err := m.send(ctx, a, &agentv1.Command{Action: &agentv1.Command_WriteConfig{WriteConfig: &agentv1.WriteConfig{
-		Properties: props, HeapOpts: heap, KafkaOpts: opts, LogDir: dirs.logs,
-		Logging: &agentv1.KafkaLogging{MaxAgeDays: limits.MaxAgeDays, MaxFiles: limits.MaxFiles}}}}, time.Minute); err != nil {
+	wc := &agentv1.WriteConfig{Properties: props, HeapOpts: heap, KafkaOpts: opts, LogDir: dirs.logs,
+		Logging: &agentv1.KafkaLogging{MaxAgeDays: limits.MaxAgeDays, MaxFiles: limits.MaxFiles}}
+	if len(secret) > 0 {
+		if wc.SealedProperties, err = SealProperties(n, secret); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := m.send(ctx, a, &agentv1.Command{Action: &agentv1.Command_WriteConfig{WriteConfig: wc}}, time.Minute); err != nil {
 		return nil, err
 	}
 	detail := map[string]any{"quorumKind": kind, "quorum": quorum, "advertisedHost": host, "dataDir": props["log.dirs"],
-		"configurationRevision": cfg.Revision}
+		"configurationRevision": cfg.Revision, "listeners": props["listeners"]}
+	if len(files) > 0 {
+		detail["tlsFiles"] = len(files)
+	}
+	if len(secret) > 0 {
+		detail["sealedProperties"] = len(secret)
+	}
 	if dirs.metadata != "" {
 		detail["metadataDir"] = dirs.metadata
 	}
@@ -561,16 +609,28 @@ func (m *Manager) stepFormat(ctx context.Context, x *ops.Exec, raw json.RawMessa
 	case "static":
 		mode = agentv1.FormatMode_FORMAT_MODE_UNSPECIFIED
 	}
-	clusterID := settingsOf(x.Cluster).KafkaClusterID
-	if clusterID == "" {
+	s := settingsOf(x.Cluster)
+	if s.KafkaClusterID == "" {
 		return nil, errors.New("the cluster has no Kafka cluster id in its settings")
 	}
-	res, err := m.send(ctx, a, &agentv1.Command{Action: &agentv1.Command_Format{Format: &agentv1.FormatStorage{
-		ClusterId: clusterID, Mode: mode, InitialControllers: a.InitialControllers}}}, 3*time.Minute)
+	format := &agentv1.FormatStorage{ClusterId: s.KafkaClusterID, Mode: mode, InitialControllers: a.InitialControllers}
+	users := 0
+	if a.Scram {
+		sealed, n, err := m.sealedScram(ctx, x.Cluster, a)
+		if err != nil {
+			return nil, err
+		}
+		format.SealedScramCredentials, users = sealed, n
+	}
+	res, err := m.send(ctx, a, &agentv1.Command{Action: &agentv1.Command_Format{Format: format}}, 3*time.Minute)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"output": res.GetOutput()}, nil
+	detail := map[string]any{"output": res.GetOutput()}
+	if users > 0 {
+		detail["scramCredentials"] = users
+	}
+	return detail, nil
 }
 
 func (m *Manager) stepStart(ctx context.Context, x *ops.Exec, raw json.RawMessage) (any, error) {
@@ -817,10 +877,11 @@ func (m *Manager) stepAddVoter(ctx context.Context, x *ops.Exec, raw json.RawMes
 	if dir == "" {
 		return nil, errors.New("the node reports no directory.id; is its storage formatted?")
 	}
-	clusterID := settingsOf(x.Cluster).KafkaClusterID
+	s := settingsOf(x.Cluster)
 	host := advertised(x, a, n)
-	if err := x.Client.AddRaftVoter(ctx, clusterID, a.NodeID, dir,
-		[]kafka.Endpoint{{Name: "CONTROLLER", Host: host, Port: 9093}}); err != nil {
+	port := controllerPortOf(s, x.Cluster.Provider == store.ProviderDocker)
+	if err := x.Client.AddRaftVoter(ctx, s.KafkaClusterID, a.NodeID, dir,
+		[]kafka.Endpoint{{Name: ControllerListener, Host: host, Port: int32(port)}}); err != nil { //nolint:gosec // ports are below 65536
 		return nil, err
 	}
 	return map[string]any{"nodeId": a.NodeID, "directoryId": dir, "host": host}, nil

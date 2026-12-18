@@ -5,9 +5,11 @@ package agent
 import (
 	"context"
 	"io/fs"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -103,7 +105,52 @@ func (k *Kafka) collectFacts(now time.Time) *agentv1.HostFacts {
 	}
 	f.KafkaJars = kafkaJars(libs)
 	f.LogDirBytes, f.LogDirFiles = treeUsage(k.logDir())
+	f.Addresses = hostAddresses()
 	return f
+}
+
+// hostAddresses lists the addresses of the network interfaces that are up.
+func hostAddresses() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var addrs []net.Addr
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if a, err := iface.Addrs(); err == nil {
+			addrs = append(addrs, a...)
+		}
+	}
+	return bindable(addrs)
+}
+
+// bindable keeps the unicast addresses that a listener can bind to without a zone: no loopback,
+// link-local, multicast or unspecified addresses. IPv4 addresses come first.
+func bindable(addrs []net.Addr) []string {
+	var v4, v6 []string
+	for _, a := range addrs {
+		var ip net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip == nil || !ip.IsGlobalUnicast() {
+			continue
+		}
+		if ip4 := ip.To4(); ip4 != nil {
+			v4 = append(v4, ip4.String())
+		} else {
+			v6 = append(v6, ip.String())
+		}
+	}
+	slices.Sort(v4)
+	slices.Sort(v6)
+	return slices.Compact(append(v4, v6...))
 }
 
 func (k *Kafka) procFile(name string) string { return readFS(k.proc, name) }

@@ -43,7 +43,8 @@ func TestHelloAnnouncesCapabilitiesAndTheSealKey(t *testing.T) {
 		want    []string
 	}{
 		{"systemd", "systemd", agentcaps.All()},
-		{"child process", "child", []string{agentcaps.SealedFiles, agentcaps.Artifacts, agentcaps.HostFacts, agentcaps.Paths, agentcaps.Logging}},
+		{"child process", "child", []string{agentcaps.SealedFiles, agentcaps.Artifacts, agentcaps.HostFacts, agentcaps.Paths, agentcaps.Logging,
+			agentcaps.SealedConfig}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

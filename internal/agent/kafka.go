@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -409,14 +410,23 @@ func extractTarGz(archive, dest string) error {
 }
 
 // WriteConfig replaces server.properties and the settings of the Kafka process: the heap,
-// KAFKA_OPTS and the limits of its log files. They take effect at the next start.
-func (k *Kafka) WriteConfig(c *agentv1.WriteConfig) error {
+// KAFKA_OPTS and the limits of its log files. They take effect at the next start. secret are the
+// properties the server sealed; with them, only the group of Kafka reads server.properties.
+func (k *Kafka) WriteConfig(c *agentv1.WriteConfig, secret map[string]string) error {
 	if k.Adopted() {
 		return errAdopted
 	}
 	props, heap := c.GetProperties(), c.GetHeapOpts()
 	if err := agentcfg.Validate(props, heap); err != nil {
 		return err
+	}
+	if err := agentcfg.Validate(secret, ""); err != nil {
+		return fmt.Errorf("sealed %w", err)
+	}
+	for key := range secret {
+		if _, ok := props[key]; ok {
+			return fmt.Errorf("property %s is both plain and sealed", key)
+		}
 	}
 	if err := k.checkKafkaOpts(c.GetKafkaOpts()); err != nil {
 		return err
@@ -432,17 +442,14 @@ func (k *Kafka) WriteConfig(c *agentv1.WriteConfig) error {
 		return fmt.Errorf("the Kafka log directory of this host is %s, not %s: run the install command with BROKERIUM_AGENT_KAFKA_LOG_DIR=%s to move it",
 			k.logDir(), dir, dir)
 	}
-	keys := make([]string, 0, len(props))
-	for key := range props {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
+	all := maps.Clone(props)
+	maps.Copy(all, secret)
 	var b strings.Builder
 	b.WriteString("# Managed by brokerium-agent; changes are overwritten.\n")
-	for _, key := range keys {
-		fmt.Fprintf(&b, "%s=%s\n", key, props[key])
+	for _, key := range slices.Sorted(maps.Keys(all)) {
+		fmt.Fprintf(&b, "%s=%s\n", key, all[key])
 	}
-	if err := os.WriteFile(k.configPath(), []byte(b.String()), 0o644); err != nil { //nolint:gosec // Kafka runs as the kafka account and reads it
+	if err := k.writeServerProperties([]byte(b.String()), len(secret) > 0); err != nil {
 		return err
 	}
 	k.mu.Lock()
@@ -452,8 +459,49 @@ func (k *Kafka) WriteConfig(c *agentv1.WriteConfig) error {
 	return nil
 }
 
-// Format runs kafka-storage.sh format with --ignore-formatted.
-func (k *Kafka) Format(ctx context.Context, clusterID string, mode agentv1.FormatMode, initial string) (string, error) {
+// writeServerProperties replaces server.properties atomically: readable for everyone, or with
+// secrets for the group of Kafka only, like the managed files.
+func (k *Kafka) writeServerProperties(data []byte, secret bool) error {
+	path := k.configPath()
+	mode := os.FileMode(0o644)
+	if secret {
+		mode = managedFileMode
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if secret {
+		if gid := k.fileGroup(); gid >= 0 {
+			if err := tmp.Chown(-1, gid); err != nil {
+				_ = tmp.Close()
+				return fmt.Errorf("giving %s the group of Kafka: %w", path, err)
+			}
+		}
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// Format runs kafka-storage.sh format with --ignore-formatted. With SCRAM credentials the
+// arguments go into a file that only the account of the agent reads, and the output leaves out
+// the bootstrap records that hold them.
+func (k *Kafka) Format(ctx context.Context, clusterID string, mode agentv1.FormatMode, initial string, scram []*agentv1.ScramCredential) (string, error) {
 	if k.Adopted() {
 		return "", errAdopted
 	}
@@ -461,11 +509,28 @@ func (k *Kafka) Format(ctx context.Context, clusterID string, mode agentv1.Forma
 	if err != nil {
 		return "", err
 	}
-	name, args := filepath.Join(home, "bin", "kafka-storage.sh"), formatArgs(clusterID, k.configPath(), mode, initial)
+	for _, c := range scram {
+		if err := agentcfg.ValidateScram(c.GetMechanism(), c.GetName(), c.GetPassword()); err != nil {
+			return "", err
+		}
+	}
+	args := formatArgs(clusterID, k.configPath(), mode, initial)
+	if len(scram) > 0 {
+		file, err := k.writeArgsFile(append(args, scramArgs(scram)...))
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = os.Remove(file) }()
+		args = []string{"@" + file}
+	}
+	name := filepath.Join(home, "bin", "kafka-storage.sh")
 	if k.unprivileged() {
 		name, args = "/bin/sh", append([]string{"-c", `umask 0007 && exec "$0" "$@"`, name}, args...)
 	}
 	out, err := k.run(ctx, []string{"KAFKA_HEAP_OPTS=-Xmx256m"}, name, args...)
+	if len(scram) > 0 {
+		out = withoutCredentials(out)
+	}
 	if err != nil {
 		return strings.TrimSpace(string(out)), err
 	}
@@ -491,6 +556,47 @@ func (k *Kafka) kafkaUser() string {
 		return agenthost.KafkaAccount
 	}
 	return k.cfg.KafkaUser
+}
+
+// scramArgs are the --add-scram arguments of kafka-storage.sh format for SCRAM credentials.
+func scramArgs(scram []*agentv1.ScramCredential) []string {
+	var args []string
+	for _, c := range scram {
+		args = append(args, "--add-scram", fmt.Sprintf("%s=[name=%s,password=%s]", c.GetMechanism(), c.GetName(), c.GetPassword()))
+	}
+	return args
+}
+
+// writeArgsFile writes an argument file of kafka-storage.sh, one argument per line, readable for
+// the account of the agent only, and returns its path.
+func (k *Kafka) writeArgsFile(args []string) (string, error) {
+	f, err := os.CreateTemp(k.cfg.DataDir, ".format-*.args")
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(strings.Join(args, "\n") + "\n"); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// withoutCredentials drops the lines of the output of kafka-storage.sh format that print the
+// bootstrap records with the salted SCRAM credentials.
+func withoutCredentials(out []byte) []byte {
+	var kept []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "UserScramCredentialRecord") {
+			line = "Bootstrap metadata with SCRAM credentials (not shown)"
+		}
+		kept = append(kept, line)
+	}
+	return []byte(strings.Join(kept, "\n"))
 }
 
 // formatArgs builds the kafka-storage.sh format arguments. The cluster id is joined with "=" so

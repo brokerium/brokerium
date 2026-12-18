@@ -21,6 +21,7 @@ import (
 	"github.com/brokerium/brokerium/internal/config"
 	"github.com/brokerium/brokerium/internal/edition"
 	"github.com/brokerium/brokerium/internal/kafkacompat"
+	"github.com/brokerium/brokerium/internal/kafkatls"
 	"github.com/brokerium/brokerium/internal/metrics"
 	"github.com/brokerium/brokerium/internal/nodes"
 	"github.com/brokerium/brokerium/internal/ops"
@@ -117,7 +118,8 @@ func run(log *slog.Logger) error {
 	nodeManager := &nodes.Manager{Store: st, Gateway: gateway, Docker: dockerClusters.Client(), DockerClusters: dockerClusters,
 		Clusters: clusters, Log: log, Cfg: nodes.Config{AgentEndpoint: cfg.DockerAgentEndpoint, AgentImage: cfg.AgentImage,
 			LabNetwork: cfg.LabNetwork, ServerInContainer: dockerClusters.InContainer(), KafkaMirror: cfg.KafkaMirror},
-		Releases: &kafkacompat.Releases{Mirror: cfg.KafkaMirror, Log: log}}
+		Releases: &kafkacompat.Releases{Mirror: cfg.KafkaMirror, Log: log},
+		Box:      box, KafkaCA: &kafkatls.Store{DB: st, Box: box}}
 	engine.Extend(nodeManager)
 	editionAPIs, err := setupEdition(ctx, editionDeps{cfg: cfg, store: st, clusters: clusters, engine: engine, box: box,
 		sampler: sampler, log: log, nodes: nodeManager})
@@ -127,6 +129,7 @@ func run(log *slog.Logger) error {
 
 	go clusters.Run(ctx, cfg.SnapshotInterval)
 	go engine.Run(ctx, cfg.WorkerInterval)
+	go nodeManager.RenewCertificates(ctx, time.Hour)
 	errCh := make(chan error, 3)
 	go func() { errCh <- gateway.Serve(ctx, cfg.GRPCAddr, cfg.AgentServerNames) }()
 	if cfg.AgentInsecureAddr != "" {

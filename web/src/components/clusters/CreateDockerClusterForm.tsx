@@ -69,6 +69,7 @@ export function CreateDockerClusterForm({ onCancel, onDone }: CreateDockerCluste
           racks: rackList,
           ...settings.params,
         },
+        prepare: settings.prepare,
       },
       { onSuccess: setPlanned, onError: settings.planFailed },
     );

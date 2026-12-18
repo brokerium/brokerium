@@ -8,7 +8,10 @@ import (
 	"io/fs"
 	"os"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/brokerium/brokerium/internal/agentseal"
+	agentv1 "github.com/brokerium/brokerium/proto/brokerium/agent/v1"
 )
 
 // sealKeyFile holds the X25519 private key that the server seals payloads for (ADR 0027). It
@@ -47,4 +50,33 @@ func (a *Agent) openSealed(sealed []byte) ([]byte, error) {
 		return nil, errors.New("the agent is not enrolled")
 	}
 	return a.seal.Open(a.node.NodeID, sealed)
+}
+
+// openMessage decrypts a sealed protobuf message into m; empty payloads leave m empty.
+func (a *Agent) openMessage(sealed []byte, m proto.Message, what string) error {
+	if len(sealed) == 0 {
+		return nil
+	}
+	plain, err := a.openSealed(sealed)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if err := proto.Unmarshal(plain, m); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return nil
+}
+
+// secretProperties opens the sealed properties of WriteConfig.
+func (a *Agent) secretProperties(sealed []byte) (map[string]string, error) {
+	var p agentv1.SecretProperties
+	err := a.openMessage(sealed, &p, "sealed properties")
+	return p.GetProperties(), err
+}
+
+// scramCredentials opens the sealed SCRAM credentials of FormatStorage.
+func (a *Agent) scramCredentials(sealed []byte) ([]*agentv1.ScramCredential, error) {
+	var c agentv1.ScramCredentials
+	err := a.openMessage(sealed, &c, "sealed SCRAM credentials")
+	return c.GetCredentials(), err
 }

@@ -581,7 +581,10 @@ func (a *Agent) execute(ctx context.Context, cmd *agentv1.Command) *agentv1.Comm
 	case *agentv1.Command_Install:
 		res.Output, err = a.kafka.Install(ctx, act.Install.GetVersion(), act.Install.GetMirrorUrl())
 	case *agentv1.Command_WriteConfig:
-		err = a.kafka.WriteConfig(act.WriteConfig)
+		var secret map[string]string
+		if secret, err = a.secretProperties(act.WriteConfig.GetSealedProperties()); err == nil {
+			err = a.kafka.WriteConfig(act.WriteConfig, secret)
+		}
 	case *agentv1.Command_WriteFiles:
 		res.Output, err = a.kafka.WriteFiles(act.WriteFiles.GetFiles(), act.WriteFiles.GetRemove(), a.openSealed)
 	case *agentv1.Command_InstallArtifact:
@@ -589,7 +592,10 @@ func (a *Agent) execute(ctx context.Context, cmd *agentv1.Command) *agentv1.Comm
 	case *agentv1.Command_RemoveArtifacts:
 		res.Output, err = a.kafka.RemoveArtifacts(act.RemoveArtifacts.GetKind(), act.RemoveArtifacts.GetKeepVersions())
 	case *agentv1.Command_Format:
-		res.Output, err = a.kafka.Format(ctx, act.Format.GetClusterId(), act.Format.GetMode(), act.Format.GetInitialControllers())
+		var scram []*agentv1.ScramCredential
+		if scram, err = a.scramCredentials(act.Format.GetSealedScramCredentials()); err == nil {
+			res.Output, err = a.kafka.Format(ctx, act.Format.GetClusterId(), act.Format.GetMode(), act.Format.GetInitialControllers(), scram)
+		}
 	case *agentv1.Command_Start:
 		err = a.kafka.Start(act.Start.GetVersion())
 	case *agentv1.Command_Stop:

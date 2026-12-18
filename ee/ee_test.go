@@ -89,8 +89,8 @@ func TestSetup(t *testing.T) {
 			t.Errorf("Setup did not register the operation type %s", typ)
 		}
 	}
-	if len(exts) != 7 {
-		t.Errorf("Setup returned %d extensions, want 7", len(exts))
+	if len(exts) != 8 {
+		t.Errorf("Setup returned %d extensions, want 8", len(exts))
 	}
 	m := edition.CurrentManager()
 	if m == nil {

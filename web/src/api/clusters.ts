@@ -132,6 +132,8 @@ export interface NewClusterRequest {
   name: string;
   provider: 'agent' | 'docker';
   params: OperationParams['bootstrap-cluster'];
+  /** Runs for the registered cluster before it is planned, for example to upload what params refer to. */
+  prepare?: (clusterId: string) => Promise<void>;
 }
 
 export interface PlannedCluster {
@@ -140,15 +142,16 @@ export interface PlannedCluster {
 }
 
 /**
- * Registers a cluster without nodes and plans bootstrap-cluster for it. When planning fails the
- * empty registration is removed again.
+ * Registers a cluster without nodes, prepares it and plans bootstrap-cluster for it. When preparing
+ * or planning fails the empty registration is removed again.
  */
 export function useCreateNewCluster() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ name, provider, params }: NewClusterRequest): Promise<PlannedCluster> => {
+    mutationFn: async ({ name, provider, params, prepare }: NewClusterRequest): Promise<PlannedCluster> => {
       const view = await api.post<ClusterView>('/clusters', { name, provider, skipTest: true, bootstrapServers: [] });
       try {
+        await prepare?.(view.cluster.id);
         const operation = await api.post<Operation>(clusterPath(view.cluster.id, '/operations'), {
           type: 'bootstrap-cluster',
           params,

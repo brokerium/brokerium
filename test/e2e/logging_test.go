@@ -223,7 +223,7 @@ func checkAgentNodes(t *testing.T, c *client, clusterID string) {
 		}
 		return len(res.Nodes) > 0
 	})
-	want := []string{"sealed-files", "artifacts", "host-facts", "paths", "logging"}
+	want := []string{"sealed-files", "artifacts", "host-facts", "paths", "logging", "sealed-config"}
 	for _, n := range res.Nodes {
 		if !slices.Equal(n.Capabilities, want) || n.SealPublicKey == nil || len(*n.SealPublicKey) != 44 {
 			t.Errorf("%s: capabilities %v, seal key %v", n.Name, n.Capabilities, n.SealPublicKey)

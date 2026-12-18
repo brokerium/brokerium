@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/brokerium/brokerium/internal/agentcaps"
 	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/agentseal"
@@ -68,6 +70,28 @@ func Seal(n *store.Node, secret []byte) ([]byte, error) {
 		return nil, fmt.Errorf("the agent of %s has not announced its seal key yet; wait until it connects", n.Name)
 	}
 	return agentseal.Seal(n.SealPublicKey, n.ID, secret)
+}
+
+// SealProperties seals the entries of server.properties that hold secrets for the agent of node n
+// (WriteConfig.sealed_properties).
+func SealProperties(n *store.Node, props map[string]string) ([]byte, error) {
+	return sealMessage(n, &agentv1.SecretProperties{Properties: props})
+}
+
+// SealScram seals SCRAM credentials for the agent of node n (FormatStorage.sealed_scram_credentials).
+func SealScram(n *store.Node, creds []*agentv1.ScramCredential) ([]byte, error) {
+	return sealMessage(n, &agentv1.ScramCredentials{Credentials: creds})
+}
+
+func sealMessage(n *store.Node, m proto.Message) ([]byte, error) {
+	if err := RequireCapability(n, agentcaps.SealedConfig); err != nil {
+		return nil, err
+	}
+	raw, err := proto.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return Seal(n, raw)
 }
 
 // File is a file for the managed directory of an agent. Secret files are sealed for the agent.

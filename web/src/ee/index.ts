@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Brokerium-Commercial
 
-import { IconAdjustmentsHorizontal, IconChartLine, IconStethoscope } from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconChartLine, IconPlugConnected, IconStethoscope } from '@tabler/icons-react';
 import type { RouteObject } from 'react-router';
 
 import type {
@@ -11,23 +11,26 @@ import type {
   NavExtension,
   OverviewColumn,
   PlanView,
+  SecurityPanel,
   TopicAction,
   TopicTab,
 } from '../lib/edition';
 import { ClusterDefaultsAction } from './brokers/ClusterDefaultsAction';
 import { ConfigurationPlanView } from './configuration/ConfigurationPlanView';
 import { NewClusterPlanView } from './configuration/NewClusterPlanView';
-import { CONFIGURATION, MESSAGE_TOOLS, MONITORING, PROBLEMS } from './features';
+import { CONFIGURATION, MESSAGE_TOOLS, MONITORING, PROBLEMS, SECURITY } from './features';
 import { DeleteOffsetsAction } from './group/DeleteOffsetsAction';
 import { ResetOffsetsAction } from './group/ResetOffsetsAction';
 import { ProblemCountsCell } from './problems/ProblemCountsCell';
+import { ListenersPanel } from './security/ListenersPanel';
+import { NewClusterListenersPlanView } from './security/NewClusterListenersPlanView';
 import { CopyMessagesAction } from './topic/CopyMessagesAction';
 import { DeleteRecordsAction } from './topic/DeleteRecordsAction';
 import { ElectLeadersAction } from './topic/ElectLeadersAction';
 import { SearchPanel } from './topic/SearchPanel';
 
 export { useConfigCatalog } from './configuration/useConfigCatalog';
-export { useNewClusterSettings } from './configuration/useNewClusterSettings';
+export { useNewClusterSettings } from './newClusterSettings';
 
 export const ENTERPRISE_MARKER = 'brokerium-enterprise-dashboard-7c41e9';
 
@@ -79,7 +82,19 @@ export const brokersTabActions: BrokersTabAction[] = [
   { feature: CONFIGURATION, label: 'Cluster defaults', Component: ClusterDefaultsAction },
 ];
 
+export const securityPanels: SecurityPanel[] = [
+  {
+    feature: SECURITY,
+    value: 'listeners',
+    label: 'Listeners',
+    icon: IconPlugConnected,
+    applies: (cluster) => cluster.provider === 'docker' || cluster.provider === 'agent',
+    Component: ListenersPanel,
+  },
+];
+
 export const planViews: PlanView[] = [
   { type: 'apply-configuration', Component: ConfigurationPlanView },
   { type: 'bootstrap-cluster', Component: NewClusterPlanView },
+  { type: 'bootstrap-cluster', Component: NewClusterListenersPlanView },
 ];

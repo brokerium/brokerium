@@ -27,6 +27,9 @@ const (
 	Paths = "paths"
 	// Logging: bounded Kafka log files through the logging limits of WriteConfig.
 	Logging = "logging"
+	// SealedConfig: sealed properties in WriteConfig and sealed SCRAM credentials in FormatStorage
+	// (ADR 0026).
+	SealedConfig = "sealed-config"
 )
 
 // capability is what the server needs to know about a capability: the first agent version with
@@ -37,17 +40,18 @@ type capability struct {
 }
 
 var known = map[string]capability{
-	SealedFiles: {"0.5.0", "write files and secrets for Kafka"},
-	Artifacts:   {"0.5.0", "install artifacts such as the JMX exporter"},
-	Autostart:   {"0.5.0", "enable the Kafka unit for autostart"},
-	HostFacts:   {"0.5.0", "report host facts"},
-	Paths:       {"0.5.0", "report several data directories and the metadata and log directories"},
-	Logging:     {"0.5.0", "bound the Kafka log files"},
+	SealedFiles:  {"0.5.0", "write files and secrets for Kafka"},
+	Artifacts:    {"0.5.0", "install artifacts such as the JMX exporter"},
+	Autostart:    {"0.5.0", "enable the Kafka unit for autostart"},
+	HostFacts:    {"0.5.0", "report host facts"},
+	Paths:        {"0.5.0", "report several data directories and the metadata and log directories"},
+	Logging:      {"0.5.0", "bound the Kafka log files"},
+	SealedConfig: {"0.5.0", "write passwords into the Kafka configuration and create SCRAM users when it formats the storage"},
 }
 
 // All lists the capabilities in a fixed order.
 func All() []string {
-	return []string{SealedFiles, Artifacts, Autostart, HostFacts, Paths, Logging}
+	return []string{SealedFiles, Artifacts, Autostart, HostFacts, Paths, Logging, SealedConfig}
 }
 
 // Since is the first agent version with a capability, empty for unknown ones.
