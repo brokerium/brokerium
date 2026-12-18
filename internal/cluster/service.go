@@ -104,17 +104,31 @@ func ControllerServers(c *store.Cluster) []string {
 	return out
 }
 
+// ControllerProfile is the profile of the controller listeners of a cluster: the credentials of
+// the cluster with the security protocol and SASL mechanism of the controller listener when its
+// settings name them (settings.controllerSecurity).
+func (s *Service) ControllerProfile(c *store.Cluster) (kafka.Profile, error) {
+	p, err := s.Profile(c)
+	if err != nil {
+		return p, err
+	}
+	p.BootstrapServers = ControllerServers(c)
+	if cs, ok := c.Settings["controllerSecurity"].(map[string]any); ok {
+		p.Security.Protocol, _ = cs["protocol"].(string)
+		p.Security.SASLMechanism, _ = cs["saslMechanism"].(string)
+	}
+	return p, nil
+}
+
 // controllerQuorum reads the quorum straight from the controllers when they are configured.
 func (s *Service) controllerQuorum(ctx context.Context, c *store.Cluster) *kafka.Quorum {
-	servers := ControllerServers(c)
-	if len(servers) == 0 {
+	if len(ControllerServers(c)) == 0 {
 		return nil
 	}
-	p, err := s.Profile(c)
+	p, err := s.ControllerProfile(c)
 	if err != nil {
 		return nil
 	}
-	p.BootstrapServers = servers
 	cc, err := kafka.NewControllerClient(p)
 	if err != nil {
 		return nil

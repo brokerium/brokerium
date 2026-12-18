@@ -12,6 +12,7 @@ import (
 
 	"github.com/brokerium/brokerium/internal/agentcfg"
 	"github.com/brokerium/brokerium/internal/kafka"
+	"github.com/brokerium/brokerium/internal/store"
 )
 
 // The listeners of the clusters Brokerium runs (ADR 0026) are data of both editions, like their
@@ -109,6 +110,21 @@ func DefaultListeners(docker bool) Listeners {
 		InterBroker: name,
 		Controller:  Listener{Name: ControllerListener, Port: DefaultControllerPort, Protocol: kafka.ProtocolPlaintext},
 	}
+}
+
+// ClusterListeners returns the listeners and security of a cluster whose nodes Brokerium runs,
+// and whether they were chosen when it was created instead of being the defaults.
+func ClusterListeners(c *store.Cluster) (Listeners, Security, bool) {
+	s := settingsOf(c)
+	return listenersOf(s, c.Provider == store.ProviderDocker), securityOf(s), s.Listeners != nil
+}
+
+// RegistrationListener names the client listener whose addresses are the connection of a
+// cluster; the nodes of Docker clusters publish it on localhost as EXTERNAL.
+func RegistrationListener(c *store.Cluster) string {
+	ls, sec, _ := ClusterListeners(c)
+	reg, _ := ls.registration(sec.Certificates != CertificatesNodes)
+	return reg.Name
 }
 
 // listenersOf returns the listeners of a cluster from its settings.

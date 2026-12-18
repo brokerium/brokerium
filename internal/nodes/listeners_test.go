@@ -5,6 +5,7 @@ package nodes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -361,8 +362,7 @@ func TestBootstrapWithListeners(t *testing.T) {
 		InterBroker: "INTERNAL", Controller: Listener{Port: 9093, Protocol: "SSL", ClientAuth: ClientAuthRequired}}
 	docker := plannerFor(&store.Cluster{ID: "c1", Name: "orders", Provider: store.ProviderDocker}, nil)
 	params := bootstrapParams{Controllers: 1, Brokers: 2, Listeners: &ls}
-	if _, err := (&Manager{}).bootstrapPlan(t.Context(), docker, fleet{}, params, nil); err == nil ||
-		!strings.Contains(err.Error(), "Security is a feature of Brokerium Enterprise") {
+	if _, err := (&Manager{}).bootstrapPlan(t.Context(), docker, fleet{}, params, nil); !errors.Is(err, edition.ErrLicenseRequired) {
 		t.Fatalf("without a license: %v", err)
 	}
 	edition.SetManager(fakeLicense{edition.Security: true})

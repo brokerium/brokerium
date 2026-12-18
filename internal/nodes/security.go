@@ -67,14 +67,14 @@ func (m *Manager) SaveSecurity(ctx context.Context, clusterID string, mat *Secur
 }
 
 // UploadNodeCertificate stores a certificate and key that the operator uploaded for an agent node
-// of a cluster.
-func (m *Manager) UploadNodeCertificate(ctx context.Context, clusterID, nodeID string, nc *kafkatls.NodeCertificate) error {
+// of a cluster; reload makes a node that runs load it.
+func (m *Manager) UploadNodeCertificate(ctx context.Context, clusterID, nodeID string, nc *kafkatls.NodeCertificate, reload bool) error {
 	sealed, err := m.Box.Seal([]byte(nc.KeyPEM))
 	if err != nil {
 		return err
 	}
 	return m.Store.SetNodeCertificate(ctx, &store.NodeCertificate{NodeID: nodeID, ClusterID: clusterID, CertPEM: nc.CertPEM,
-		KeySealed: sealed, NotAfter: nc.Leaf.NotAfter, Uploaded: true})
+		KeySealed: sealed, NotAfter: nc.Leaf.NotAfter, Uploaded: true, ReloadPending: reload})
 }
 
 // newPassword is a password for the SASL users of Brokerium.
