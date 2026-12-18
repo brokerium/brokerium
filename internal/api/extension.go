@@ -53,3 +53,8 @@ func RequestTimeout(r *http.Request) (context.Context, context.CancelFunc) {
 func NewMessage(rec *kgo.Record) Message {
 	return toMessage(rec)
 }
+
+// GroupMembers returns the number of members of a consumer group, or of a share group.
+func GroupMembers(ctx context.Context, cl *kafka.Client, group string, share bool) (int, error) {
+	return groupMembers(ctx, cl, group, share)
+}

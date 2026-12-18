@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/brokerium/brokerium/ee/brokerdefaults"
+	"github.com/brokerium/brokerium/ee/grouptools"
 	"github.com/brokerium/brokerium/ee/licensing"
 	"github.com/brokerium/brokerium/ee/messagetools"
 	"github.com/brokerium/brokerium/ee/monitoring"
@@ -67,6 +69,8 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},
 		featureRoutes{feature: edition.Problems, routes: findings.Routes},
 		mon.MetricsEndpoint(),
+		featureRoutes{feature: edition.Configuration, routes: grouptools.Routes},
+		featureRoutes{feature: edition.Configuration, routes: brokerdefaults.Routes},
 	}, nil
 }
 
