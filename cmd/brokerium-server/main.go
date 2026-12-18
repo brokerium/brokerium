@@ -55,6 +55,7 @@ type editionDeps struct {
 	box      *secrets.Box
 	sampler  *metrics.Sampler
 	log      *slog.Logger
+	nodes    *nodes.Manager
 }
 
 func run(log *slog.Logger) error {
@@ -119,7 +120,7 @@ func run(log *slog.Logger) error {
 		Releases: &kafkacompat.Releases{Mirror: cfg.KafkaMirror, Log: log}}
 	engine.Extend(nodeManager)
 	editionAPIs, err := setupEdition(ctx, editionDeps{cfg: cfg, store: st, clusters: clusters, engine: engine, box: box,
-		sampler: sampler, log: log})
+		sampler: sampler, log: log, nodes: nodeManager})
 	if err != nil {
 		return err
 	}

@@ -66,7 +66,7 @@ export function PlannedClusterPreview({ planned, onBack, onDone }: PlannedCluste
       <Text size="sm" c="dimmed">
         Dry run for the new cluster <b>{planned.view.cluster.name}</b>. Nothing is created until you start it.
       </Text>
-      <PlanPreview plan={planned.operation.plan} irreversible={false} />
+      <PlanPreview plan={planned.operation.plan} irreversible={false} type={planned.operation.type} />
       <Group justify="space-between">
         <Button variant="default" onClick={back} loading={discard.isPending || remove.isPending}>
           Back

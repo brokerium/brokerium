@@ -21,6 +21,7 @@ import (
 	"github.com/brokerium/brokerium/internal/agentgw"
 	"github.com/brokerium/brokerium/internal/balancer"
 	"github.com/brokerium/brokerium/internal/cluster"
+	"github.com/brokerium/brokerium/internal/edition"
 	"github.com/brokerium/brokerium/internal/kafka"
 	"github.com/brokerium/brokerium/internal/kafkacompat"
 	"github.com/brokerium/brokerium/internal/ops"
@@ -53,6 +54,9 @@ type Manager struct {
 	DockerClusters *docker.Detector
 	// Releases lists the Kafka releases that upgrades offer; nil for the built-in list.
 	Releases *kafkacompat.Releases
+	// NewClusters checks the Kafka configuration and the cluster id that new clusters start with;
+	// nil in Community builds.
+	NewClusters NewClusterChecker
 }
 
 var versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
@@ -241,6 +245,9 @@ type bootstrapParams struct {
 	Quorum      string       `json:"quorum"`
 	PortBase    int          `json:"portBase"`
 	Nodes       []hostChoice `json:"nodes"`
+	// Configuration and KafkaClusterID need the Enterprise feature configuration.
+	Configuration  *Configuration `json:"configuration"`
+	KafkaClusterID string         `json:"kafkaClusterId"`
 }
 
 // hostChoice is a host chosen for a node of a new agent cluster.
@@ -278,10 +285,10 @@ func (m *Manager) planBootstrap(ctx context.Context, p *ops.Planner, raw json.Ra
 	if p.Cluster.Provider == store.ProviderDocker {
 		used = m.usedPortBases(ctx, p.Cluster.ID)
 	}
-	return m.bootstrapPlan(p, f, params, used)
+	return m.bootstrapPlan(ctx, p, f, params, used)
 }
 
-func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams, usedPortBases map[int]bool) (*ops.Planned, error) {
+func (m *Manager) bootstrapPlan(ctx context.Context, p *ops.Planner, f fleet, params bootstrapParams, usedPortBases map[int]bool) (*ops.Planned, error) {
 	if params.Version == "" {
 		params.Version = DefaultKafkaVersion
 	}
@@ -302,8 +309,18 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 	if mn := f.managed(p.Cluster.ID); len(mn.controllers)+len(mn.brokers) > 0 {
 		return nil, errors.New("the cluster already has Kafka nodes")
 	}
+	if (params.Configuration != nil || params.KafkaClusterID != "") && (m.NewClusters == nil || !edition.Allows(edition.Configuration)) {
+		return nil, fmt.Errorf("creating a cluster with a Kafka configuration or a cluster id of your choice: %w",
+			edition.LicenseRequired(edition.Configuration))
+	}
 	docker := p.Cluster.Provider == store.ProviderDocker
 	s := Settings{KafkaVersion: params.Version, Quorum: params.Quorum, KafkaClusterID: RandomUUID()}
+	if params.KafkaClusterID != "" {
+		if err := m.NewClusters.CheckKafkaClusterID(ctx, p.Cluster.ID, params.KafkaClusterID); err != nil {
+			return nil, err
+		}
+		s.KafkaClusterID = params.KafkaClusterID
+	}
 	var members []member
 	var err error
 	if docker {
@@ -328,8 +345,23 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 			combined++
 		}
 	}
-	rf := min(3, len(brokers))
-	s.ReplicationFactor, s.MinISR = rf, min(2, rf)
+	s.ReplicationFactor, s.MinISR = replication(len(brokers))
+	var cfg *Configuration
+	if params.Configuration != nil {
+		ids := make([]int32, 0, len(brokers))
+		for _, b := range brokers {
+			ids = append(ids, b.id)
+		}
+		c := &store.Cluster{ID: p.Cluster.ID, Name: p.Cluster.Name, Provider: p.Cluster.Provider, Settings: s.toMap()}
+		checked, err := m.NewClusters.CheckConfiguration(c, ids, *params.Configuration)
+		if err != nil {
+			return nil, err
+		}
+		s.BrokerHeap, s.ControllerHeap = checked.BrokerHeap, checked.ControllerHeap
+		if !checked.empty() {
+			cfg = &checked
+		}
+	}
 	s = settingsOf(&store.Cluster{Provider: p.Cluster.Provider, Settings: s.toMap()})
 
 	var hosts, initial, static []string
@@ -350,6 +382,10 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 	}
 	steps = append(steps, ops.StepSpec{Name: "Save cluster settings", Kind: KindSetSettings,
 		Args: NodeArgs{Settings: &s, BootstrapServers: bootstrap}})
+	if cfg != nil {
+		steps = append(steps, ops.StepSpec{Name: "Save the Kafka configuration", Kind: KindSaveConfiguration,
+			Args: ConfigurationArgs{Configuration: *cfg}})
+	}
 	quorumKind, quorum, mode := "dynamic", quorumBootstrap(hosts), "initial"
 	if params.Quorum == "static" {
 		quorumKind, quorum, mode = "static", strings.Join(static, ","), "static"
@@ -377,6 +413,9 @@ func (m *Manager) bootstrapPlan(p *ops.Planner, f fleet, params bootstrapParams,
 	counts := counted(len(voters)-combined, "controller(s)", combined, "combined node(s)", len(brokers)-combined, "broker(s)")
 	doc := ops.PlanDoc{Summary: fmt.Sprintf("Create %s running Kafka %s with a %s quorum", counts, params.Version, params.Quorum),
 		Details: map[string]any{"kafkaClusterId": s.KafkaClusterID, "bootstrapServers": bootstrap}}
+	if cfg != nil {
+		doc.Details["configuration"] = cfg
+	}
 	if docker {
 		doc.Details["portBase"] = s.PortBase
 	} else {

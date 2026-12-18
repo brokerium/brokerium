@@ -57,6 +57,12 @@ func (e *InvalidError) Error() string {
 	return fmt.Sprintf("the configuration has %d problem(s): %s", len(e.Problems), strings.Join(parts, "; "))
 }
 
+// Code is the code of the error in answers of the API.
+func (e *InvalidError) Code() string { return "invalid_configuration" }
+
+// ProblemList returns the problems for answers of the API, which list them next to the error.
+func (e *InvalidError) ProblemList() any { return e.Problems }
+
 // checker validates a desired configuration against the catalog of the release of a cluster.
 type checker struct {
 	catalog *kafkaconfig.Catalog

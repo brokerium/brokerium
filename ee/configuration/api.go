@@ -33,6 +33,7 @@ func (s *Service) Routes(srv *api.Server) []api.Route {
 		{Pattern: "PUT /api/v1/clusters/{id}/configuration", Role: store.RoleOperator, Handler: h.put},
 		{Pattern: "PATCH /api/v1/clusters/{id}/configuration", Role: store.RoleOperator, Handler: h.patch},
 		{Pattern: "GET /api/v1/clusters/{id}/configuration/catalog", Role: store.RoleViewer, Handler: h.catalog},
+		{Pattern: "GET /api/v1/configuration/new-cluster", Role: store.RoleViewer, Handler: h.newCluster},
 	}
 }
 
@@ -72,6 +73,14 @@ type Static struct {
 type Heaps struct {
 	Broker     string `json:"broker"`
 	Controller string `json:"controller"`
+	// Source is lab for the heaps of the lab that Docker clusters keep, else empty.
+	Source string `json:"source,omitempty"`
+}
+
+// defaultHeaps are the heaps of the nodes of a provider when the configuration sets none.
+func defaultHeaps(provider string) Heaps {
+	return Heaps{Broker: nodes.DefaultHeap(provider, nodes.RoleBroker), Controller: nodes.DefaultHeap(provider, nodes.RoleController),
+		Source: nodes.DefaultHeapSource(provider)}
 }
 
 // KeyView is a broker key of the catalog with the configured and the current values.
@@ -171,8 +180,7 @@ func (s *Service) view(ctx context.Context, v *cluster.View) (*View, error) {
 	desired := storedDesired(stored, c)
 	out := &View{Release: rel, Static: Static{Allowed: staticErr == nil}, Desired: desired, Revision: stored.Revision,
 		UpdatedBy: stored.UpdatedBy, Brokers: []BrokerView{}, Paths: []PathView{}, Listeners: []ListenerView{},
-		DefaultHeaps:   Heaps{Broker: nodes.DefaultHeap(c.Provider, nodes.RoleBroker), Controller: nodes.DefaultHeap(c.Provider, nodes.RoleController)},
-		DefaultLogging: nodes.DefaultLogLimits()}
+		DefaultHeaps: defaultHeaps(c.Provider), DefaultLogging: nodes.DefaultLogLimits()}
 	if staticErr != nil {
 		out.Static.Reason = staticErr.Error()
 	}
@@ -487,7 +495,7 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &invalid):
 		api.WriteJSON(w, http.StatusBadRequest, map[string]any{
-			"error":    map[string]string{"code": "invalid_configuration", "message": invalid.Error()},
+			"error":    map[string]string{"code": invalid.Code(), "message": invalid.Error()},
 			"problems": invalid.Problems,
 		})
 	case errors.Is(err, ErrChanged):

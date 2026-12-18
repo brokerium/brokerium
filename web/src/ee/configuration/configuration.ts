@@ -7,6 +7,7 @@ import type {
   ConfigurationKey,
   ConfigurationProblem,
   CurrentValue,
+  DefaultHeaps,
   DesiredConfiguration,
   LogLimits,
   UpdateMode,
@@ -224,6 +225,52 @@ export function valueError(key: Pick<CatalogKey, 'type'>, raw: string): string |
       return CLASS_NAME.test(value) ? undefined : 'The name of a Java class such as org.example.Policy';
     default:
       return undefined;
+  }
+}
+
+/** The messages of values that the server would refuse, by key and by "key@broker". */
+export function formErrors(form: ConfigurationForm, keys: ReadonlyMap<string, ConfigurationKey>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(form.cluster)) {
+    const key = keys.get(name);
+    const err = key && valueError(key, value);
+    if (err) out[name] = err;
+  }
+  for (const [id, values] of Object.entries(form.brokers)) {
+    for (const [name, value] of Object.entries(values)) {
+      const key = keys.get(name);
+      const err = key && valueError(key, value);
+      if (err) out[`${name}@${id}`] = `broker ${id}: ${err}`;
+    }
+  }
+  const brokerHeap = heapError(form.brokerHeap);
+  if (brokerHeap) out.brokerHeap = brokerHeap;
+  const controllerHeap = heapError(form.controllerHeap);
+  if (controllerHeap) out.controllerHeap = controllerHeap;
+  const logging = loggingError(form.logging);
+  if (logging) out.logging = logging;
+  return out;
+}
+
+/** The record without a field, the same record when it has none. */
+export function without(record: Record<string, string>, field: string): Record<string, string> {
+  if (!(field in record)) return record;
+  const out = { ...record };
+  delete out[field];
+  return out;
+}
+
+/** Where the default heaps come from, in the words of the Configuration tab. */
+export function heapSourceLabel(source: DefaultHeaps['source']): string {
+  switch (source) {
+    case 'lab':
+      return 'value of the lab of Docker clusters';
+    case undefined:
+      return 'default of kafka-server-start.sh';
+    default: {
+      const exhaustive: never = source;
+      return exhaustive;
+    }
   }
 }
 

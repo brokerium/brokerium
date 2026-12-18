@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Brokerium-Commercial
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../../api/client';
 import { clusterPath } from '../../api/clusters';
@@ -103,6 +103,14 @@ export interface ConfigurationListeners {
   controllerListeners: string;
 }
 
+/** The heaps of brokers and controllers when the configuration sets none. */
+export interface DefaultHeaps {
+  broker: string;
+  controller: string;
+  /** lab: the heaps of the lab that Docker clusters keep; else those of kafka-server-start.sh. */
+  source?: 'lab';
+}
+
 /** GET /clusters/{id}/configuration */
 export interface ConfigurationView {
   release: KafkaRelease;
@@ -113,7 +121,7 @@ export interface ConfigurationView {
   revision: number;
   updatedBy?: string;
   updatedAt?: string;
-  defaultHeaps: { broker: string; controller: string };
+  defaultHeaps: DefaultHeaps;
   defaultLogging: LogLimits;
   sections: ConfigurationSection[];
   keys: ConfigurationKey[];
@@ -150,9 +158,22 @@ export interface ConfigurationCatalog {
   topic: CatalogKey[];
 }
 
+/** GET /configuration/new-cluster: the keys and defaults of a cluster that Brokerium creates. */
+export interface NewClusterConfiguration {
+  release: KafkaRelease;
+  defaultHeaps: DefaultHeaps;
+  sections: ConfigurationSection[];
+  /** Every broker key of the catalog, without values of brokers. */
+  keys: ConfigurationKey[];
+}
+
+export type NewClusterProvider = 'docker' | 'agent';
+
 export const configurationKeys = {
   view: (clusterId: string) => ['clusters', clusterId, 'configuration'] as const,
   catalog: (clusterId: string) => ['clusters', clusterId, 'configuration', 'catalog'] as const,
+  newCluster: (provider: NewClusterProvider, version: string, brokers: number) =>
+    ['configuration', 'new-cluster', provider, version, brokers] as const,
 };
 
 const path = (clusterId: string, suffix = '') => clusterPath(clusterId, `/configuration${suffix}`);
@@ -181,6 +202,24 @@ export function useConfigurationCatalog(clusterId: string, enabled: boolean) {
     queryFn: () => api.get<ConfigurationCatalog>(path(clusterId, '/catalog')),
     enabled,
     staleTime: Infinity,
+    retry: false,
+    meta: { silent: true },
+  });
+}
+
+/**
+ * The keys and defaults of a new cluster of a provider with a Kafka version and this many brokers
+ * and combined nodes; 0 brokers stands for the defaults of three or more.
+ */
+export function useNewClusterConfiguration(provider: NewClusterProvider, version: string | null, brokers: number, enabled: boolean) {
+  const query = new URLSearchParams({ version: version ?? '', provider });
+  if (brokers > 0) query.set('brokers', String(brokers));
+  return useQuery({
+    queryKey: configurationKeys.newCluster(provider, version ?? '', brokers),
+    queryFn: () => api.get<NewClusterConfiguration>(`/configuration/new-cluster?${query}`),
+    enabled: enabled && version !== null,
+    staleTime: Infinity,
+    placeholderData: keepPreviousData,
     retry: false,
     meta: { silent: true },
   });

@@ -24,6 +24,7 @@ import (
 	"github.com/brokerium/brokerium/internal/config"
 	"github.com/brokerium/brokerium/internal/edition"
 	"github.com/brokerium/brokerium/internal/metrics"
+	"github.com/brokerium/brokerium/internal/nodes"
 	"github.com/brokerium/brokerium/internal/ops"
 	"github.com/brokerium/brokerium/internal/secrets"
 	"github.com/brokerium/brokerium/internal/store"
@@ -38,6 +39,8 @@ type Deps struct {
 	Box      *secrets.Box
 	Sampler  *metrics.Sampler
 	Log      *slog.Logger
+	// Nodes creates the clusters whose nodes Brokerium runs.
+	Nodes *nodes.Manager
 }
 
 // evaluateEvery is how often the state of the license is evaluated again.
@@ -68,6 +71,9 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 	d.Engine.Register(problems.OperationTypes(), problems.StepKinds())
 	settings := &configuration.Service{Store: d.Store, Clusters: d.Clusters, Engine: d.Engine}
 	d.Engine.Register(settings.OperationTypes(), settings.StepKinds())
+	if d.Nodes != nil {
+		d.Nodes.NewClusters = settings
+	}
 	return []api.Extension{
 		featureRoutes{feature: edition.MessageTools, routes: messagetools.Routes},
 		featureRoutes{feature: edition.Monitoring, routes: mon.Routes},
