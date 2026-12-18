@@ -180,11 +180,13 @@ func TestInstallScriptDirectories(t *testing.T) {
 			if info, err := os.Stat(filepath.Join(l.StateDir, "kafka")); err != nil || !info.IsDir() || info.Mode().Perm() != 0o750 {
 				t.Errorf("managed directory %v (%v), want mode 0750", info, err)
 			}
-			rule := h.read(t, l.SudoersFile)
+			_, allowed, _ := strings.Cut(h.read(t, l.SudoersFile), "NOPASSWD: ")
+			var want []string
 			for _, action := range []string{"start", "stop", "restart", "enable", "disable"} {
-				if !strings.Contains(rule, " "+action+" brokerium-kafka.service") {
-					t.Errorf("the sudo rule does not allow %s:\n%s", action, rule)
-				}
+				want = append(want, filepath.Join(h.base, "bin", "systemctl")+" "+action+" brokerium-kafka.service")
+			}
+			if got := strings.Split(strings.TrimSpace(allowed), ", "); !slices.Equal(got, want) {
+				t.Errorf("the sudo rule allows %q, want exactly %q", got, want)
 			}
 
 			// Running the command of the Nodes page again keeps the directories of the host.
