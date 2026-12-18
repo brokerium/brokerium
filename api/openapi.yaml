@@ -3261,7 +3261,8 @@ components:
           pattern: "^[A-Z][A-Z0-9_]{0,31}$"
           description: >-
             Client listeners: not CONTROLLER, and on Docker clusters not EXTERNAL, the listener
-            their nodes publish on localhost. The controller listener is always CONTROLLER.
+            their nodes publish on localhost. The controller listener is CONTROLLER unless
+            `change-listeners` moved it to another name.
         port: { type: integer, minimum: 1024, maximum: 65535 }
         protocol: { type: string, enum: [PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL] }
         mechanisms:
@@ -3299,6 +3300,18 @@ components:
             Agent clusters: the address that the listeners of a node bind to instead of 0.0.0.0,
             by id of the agent node; one of the `addresses` that its agent reports in its host
             facts. Nodes advertise their advertised host either way.
+        transition:
+          type: object
+          description: Set while `change-listeners` moves the cluster to other listeners.
+          properties:
+            phase: { type: string, enum: [resume, add, switch, register, remove] }
+            partial: { type: boolean, description: Not every node has restarted with these listeners yet. }
+            leaving: { type: array, items: { type: string } }
+            controller:
+              allOf:
+                - { $ref: "#/components/schemas/Listener" }
+            registration: { type: string }
+            superUsers: { type: array, items: { type: string } }
     ListenerSecurity:
       type: object
       properties:
@@ -3322,7 +3335,7 @@ components:
             uploaded first; not starting with `brokerium-`.
     ClusterSecurityView:
       type: object
-      required: [custom, listeners, security, registration, ca, certificates, uploadedUsers]
+      required: [custom, listeners, security, registration, ca, certificates, uploadedUsers, pendingUsers]
       properties:
         custom: { type: boolean, description: Whether the listeners were chosen when the cluster was created. }
         listeners: { $ref: "#/components/schemas/Listeners" }
@@ -3348,6 +3361,12 @@ components:
           type: array
           items: { type: string }
           description: Users whose passwords have been uploaded, never the passwords.
+        pendingUsers:
+          type: array
+          items: { type: string }
+          description: >-
+            PLAIN users of a running cluster whose uploaded passwords the nodes get with
+            `change-listeners`, never the passwords.
     CertificateStatus:
       type: object
       properties:
@@ -3499,6 +3518,26 @@ components:
         finalize-upgrade:
           type: object
           description: Raises every feature to the highest level all nodes support.
+        change-listeners:
+          type: object
+          required: [listeners]
+          description: >-
+            Enterprise feature `security`. Moves a cluster whose nodes Brokerium runs to other
+            listeners, ports, protocols, SASL mechanisms, client authentication, bind addresses,
+            inter-broker and controller listener and PLAIN users in up to four phases, each a
+            rolling restart of the nodes whose `server.properties` change: `add` (new listeners
+            next to the old ones, widened kept listeners and new PLAIN users), `switch`
+            (inter-broker and controller listener), `register` (the connection of Brokerium) and
+            `remove` (old listeners removed, kept listeners narrowed). Clients outside Brokerium
+            move between `add` and `remove`. A new controller listener needs a dynamic quorum on
+            Kafka 4.1 or later (UpdateRaftVoter, KIP-853).
+          properties:
+            listeners:
+              allOf:
+                - { $ref: "#/components/schemas/Listeners" }
+            security:
+              allOf:
+                - { $ref: "#/components/schemas/ListenerSecurity" }
         apply-configuration:
           type: object
           description: >-
