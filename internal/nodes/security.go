@@ -29,6 +29,9 @@ type ClusterSecrets struct {
 	BrokerPassword string `json:"brokerPassword,omitempty"`
 	// Users are the passwords of the SASL users of the cluster by name.
 	Users map[string]string `json:"users,omitempty"`
+	// PendingUsers are passwords uploaded for the PLAIN users of a running cluster, which the
+	// nodes get with change-listeners.
+	PendingUsers map[string]string `json:"pendingUsers,omitempty"`
 	// CAKeyPEM is the key of an operator CA, whose certificate is the CA certificate of the
 	// material.
 	CAKeyPEM string `json:"caKeyPem,omitempty"`
@@ -113,11 +116,8 @@ func (m *Manager) newClusterSecurity(ctx context.Context, c *store.Cluster, dock
 		return Listeners{}, Security{}, err
 	}
 	if docker {
-		for _, l := range append(slices.Clone(ls.Clients), ls.Controller) {
-			if l.Port >= portBase && l.Port <= portBase+999 {
-				return Listeners{}, Security{}, fmt.Errorf("listeners: port %d of %s is in the range that the nodes publish on localhost, %d to %d",
-					l.Port, l.Name, portBase, portBase+999)
-			}
+		if err := checkPublishedPorts(ls, portBase); err != nil {
+			return Listeners{}, Security{}, err
 		}
 	} else if err := checkSecurityHosts(ls, members); err != nil {
 		return Listeners{}, Security{}, err
@@ -132,6 +132,18 @@ func (m *Manager) newClusterSecurity(ctx context.Context, c *store.Cluster, dock
 		}
 	}
 	return ls, sec, nil
+}
+
+// checkPublishedPorts checks that the listeners of a Docker cluster keep out of the ports its nodes
+// publish on localhost.
+func checkPublishedPorts(ls Listeners, portBase int) error {
+	for _, l := range append(slices.Clone(ls.Clients), ls.Controller) {
+		if l.Port >= portBase && l.Port <= portBase+999 {
+			return fmt.Errorf("listeners: port %d of %s is in the range that the nodes publish on localhost, %d to %d",
+				l.Port, l.Name, portBase, portBase+999)
+		}
+	}
+	return nil
 }
 
 // material tells what the operator uploaded for a new cluster.
@@ -446,7 +458,7 @@ func (m *Manager) nodeSecurity(ctx context.Context, c *store.Cluster, n *store.N
 	if rs.nodePrincipals, err = m.nodePrincipals(ctx, c, sec); err != nil {
 		return nil, nil, err
 	}
-	if ls.adminCertificate(sec.Certificates != CertificatesNodes) {
+	if sec.Certificates != CertificatesNodes {
 		rs.adminPrincipal = kafkatls.Principal(kafkatls.AdminSubject(c.Name))
 	}
 	return rs, tlsFiles(certPEM, keyPEM, mat.CACertPEM), nil
@@ -459,7 +471,13 @@ func (m *Manager) nodeSecurity(ctx context.Context, c *store.Cluster, n *store.N
 func (m *Manager) register(ctx context.Context, c *store.Cluster) error {
 	s := settingsOf(c)
 	docker := c.Provider == store.ProviderDocker
-	ls, sec := listenersOf(s, docker), securityOf(s)
+	return m.registerOn(ctx, c, listenersOf(s, docker), securityOf(s))
+}
+
+// registerOn makes the listener that Brokerium can authenticate on best among ls the connection of
+// cluster c, as register does, and the controller listener of ls the connection to the controllers.
+func (m *Manager) registerOn(ctx context.Context, c *store.Cluster, ls Listeners, sec Security) error {
+	s := settingsOf(c)
 	canIssue := sec.Certificates != CertificatesNodes
 	mat, err := m.LoadSecurity(ctx, c.ID)
 	if err != nil {
@@ -516,6 +534,8 @@ func (m *Manager) register(ctx context.Context, c *store.Cluster) error {
 		}
 		s.ControllerSecurity = cs
 		c.Settings["controllerSecurity"] = s.toMap()["controllerSecurity"]
+	} else {
+		delete(c.Settings, "controllerSecurity")
 	}
 	return nil
 }

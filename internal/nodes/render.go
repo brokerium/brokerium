@@ -435,9 +435,8 @@ const (
 func renderServer(r nodeRender) (props, secret map[string]string) {
 	s, dirs := r.settings, r.dirs
 	p := map[string]string{
-		"node.id":                   strconv.Itoa(int(r.id)),
-		"controller.listener.names": ControllerListener,
-		"log.dirs":                  strings.Join(dirs.data, ","),
+		"node.id":  strconv.Itoa(int(r.id)),
+		"log.dirs": strings.Join(dirs.data, ","),
 		// ACLs are enforced once defined; without authentication access stays open, and the
 		// PLAINTEXT principal remains a super user.
 		"authorizer.class.name":          "org.apache.kafka.metadata.authorizer.StandardAuthorizer",
@@ -461,18 +460,23 @@ func renderServer(r nodeRender) (props, secret map[string]string) {
 	ls, sec := listenersOf(s, r.docker), securityOf(s)
 	canIssue := sec.Certificates != CertificatesNodes
 	bind := cmp.Or(r.bind, "0.0.0.0")
-	ctl := ls.Controller
 	ctlBind := bind
 	if r.docker {
 		ctlBind = r.host
 	}
-	controller := ControllerListener + "://" + net.JoinHostPort(r.host, strconv.Itoa(ctl.Port))
-	controllerBind := ControllerListener + "://" + net.JoinHostPort(ctlBind, strconv.Itoa(ctl.Port))
-	protocolMap := []string{ControllerListener + ":" + ctl.Protocol}
+	var names, controller, controllerBind, protocolMap []string
+	for _, ctl := range ls.controllers() {
+		port := strconv.Itoa(ctl.Port)
+		names = append(names, ctl.Name)
+		controller = append(controller, ctl.Name+"://"+net.JoinHostPort(r.host, port))
+		controllerBind = append(controllerBind, ctl.Name+"://"+net.JoinHostPort(ctlBind, port))
+		protocolMap = append(protocolMap, ctl.Name+":"+ctl.Protocol)
+	}
+	p["controller.listener.names"] = strings.Join(names, ",")
 	if r.role == RoleController {
 		p["process.roles"] = "controller"
-		p["listeners"] = controllerBind
-		p["advertised.listeners"] = controller
+		p["listeners"] = strings.Join(controllerBind, ",")
+		p["advertised.listeners"] = strings.Join(controller, ",")
 	} else {
 		var listeners, advertised []string
 		for _, l := range ls.Clients {
@@ -490,8 +494,8 @@ func renderServer(r nodeRender) (props, secret map[string]string) {
 		p["process.roles"] = "broker"
 		if r.role == RoleCombined {
 			p["process.roles"] = "broker,controller"
-			listeners = append(listeners, controllerBind)
-			advertised = append(advertised, controller)
+			listeners = append(listeners, controllerBind...)
+			advertised = append(advertised, controller...)
 		}
 		p["listeners"] = strings.Join(listeners, ",")
 		p["advertised.listeners"] = strings.Join(advertised, ",")
@@ -526,8 +530,9 @@ func renderSecurityKeys(p, secret map[string]string, r nodeRender, ls Listeners,
 		for _, mech := range l.Mechanisms {
 			// The nodes log in on the inter-broker listener with its mechanism and on the
 			// controller listener with PLAIN.
-			client := (l.Name == ib.Name && mech == ib.mechanism()) || l.Name == ControllerListener
-			secret[prefix+strings.ToLower(mech)+".sasl.jaas.config"] = jaas(l, mech, client, m)
+			controller := ls.isController(l.Name)
+			client := (l.Name == ib.Name && mech == ib.mechanism()) || controller
+			secret[prefix+strings.ToLower(mech)+".sasl.jaas.config"] = jaas(mech, client, controller, m)
 		}
 	}
 	if ib.sasl() && runsBroker(r.role) {
@@ -536,24 +541,25 @@ func renderSecurityKeys(p, secret map[string]string, r nodeRender, ls Listeners,
 	if ls.Controller.sasl() {
 		p["sasl.mechanism.controller.protocol"] = MechanismPlain
 	}
-	if !ls.usesSASL() && !ls.nodeCertificates() && !ls.authenticated() {
+	if !ls.usesSASL() && !ls.nodeCertificates() && !ls.authenticated() && ls.Transition == nil {
 		return
 	}
 	var supers []string
-	if !ls.authenticated() || !ib.authenticatesNodes() || !ls.Controller.authenticatesNodes() {
-		supers = append(supers, "User:ANONYMOUS")
-	}
-	if ls.usesSASL() {
-		supers = append(supers, "User:"+AdminUser)
-	}
-	if ls.brokerUser() {
-		supers = append(supers, "User:"+BrokerUser)
-	}
-	if m.adminPrincipal != "" {
-		supers = append(supers, m.adminPrincipal)
-	}
-	if ls.nodeCertificates() {
-		supers = append(supers, m.nodePrincipals...)
+	for _, kind := range ls.superUsers(canIssue) {
+		switch kind {
+		case superAnonymous:
+			supers = append(supers, "User:ANONYMOUS")
+		case superAdmin:
+			supers = append(supers, "User:"+AdminUser)
+		case superBroker:
+			supers = append(supers, "User:"+BrokerUser)
+		case superAdminCertificate:
+			if m.adminPrincipal != "" {
+				supers = append(supers, m.adminPrincipal)
+			}
+		case superNodeCertificates:
+			supers = append(supers, m.nodePrincipals...)
+		}
 	}
 	p["super.users"] = strings.Join(slices.Compact(supers), ";")
 	if ls.authenticated() && !sec.AllowEveryoneIfNoACL {
@@ -563,8 +569,8 @@ func renderSecurityKeys(p, secret map[string]string, r nodeRender, ls Listeners,
 
 // jaas is the JAAS configuration of a SASL mechanism of a listener. PLAIN checks the passwords of
 // its users: Brokerium and the users of the cluster on client listeners, Brokerium and the nodes on
-// the controller listener. client adds the credentials the nodes log in with.
-func jaas(l Listener, mech string, client bool, m *renderSecurity) string {
+// controller listeners. client adds the credentials the nodes log in with.
+func jaas(mech string, client, controller bool, m *renderSecurity) string {
 	var b strings.Builder
 	if mech == MechanismPlain {
 		b.WriteString("org.apache.kafka.common.security.plain.PlainLoginModule required")
@@ -579,7 +585,7 @@ func jaas(l Listener, mech string, client bool, m *renderSecurity) string {
 		if client {
 			users[BrokerUser] = m.brokerPassword
 		}
-		if l.Name != ControllerListener {
+		if !controller {
 			maps.Copy(users, m.users)
 		}
 		for _, u := range slices.Sorted(maps.Keys(users)) {

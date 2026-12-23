@@ -47,6 +47,8 @@ export interface ClusterSecurityView {
   ca: ClusterCA | null;
   certificates: CertificateStatus[];
   uploadedUsers: string[];
+  /** PLAIN users of a running cluster whose uploaded passwords the nodes get with change-listeners. */
+  pendingUsers: string[];
 }
 
 export interface PEMPair {
@@ -54,7 +56,10 @@ export interface PEMPair {
   keyPem?: string;
 }
 
-/** PUT /clusters/{id}/security/uploads: what security of bootstrap-cluster refers to. */
+/**
+ * PUT /clusters/{id}/security/uploads: what security of bootstrap-cluster refers to, or for a running
+ * cluster the passwords of its PLAIN users that change-listeners gives the nodes.
+ */
 export interface SecurityUpload {
   users?: { name: string; password: string }[];
   /** With keyPem the CA that issues the certificates, without it the CA certificates of uploaded node certificates. */

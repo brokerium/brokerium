@@ -239,7 +239,7 @@ func (m *Manager) loadCertificate(ctx context.Context, c *store.Cluster, ls List
 			continue
 		}
 		key := "listener.name." + strings.ToLower(l.Name) + ".ssl.keystore.location"
-		if l.Name == ControllerListener {
+		if ls.isController(l.Name) {
 			controllerKeys = append(controllerKeys, key)
 		} else {
 			brokerKeys = append(brokerKeys, key)

@@ -272,6 +272,23 @@ func RollingRestart(p *ops.Planner, nodes []*store.Node, only []int32) ([]ops.St
 	return restartSteps(p, classify(nodes), restartParams{NodeIDs: only})
 }
 
+// RestartSteps plans restarting nodes one at a time behind health gates in the order of
+// rolling-restart, followed by a preferred leader election. Without gateFirst the first restart
+// does not wait for a healthy cluster, for restarts that make the cluster reachable again.
+func RestartSteps(p *ops.Planner, nodes []*store.Node, gateFirst bool) []ops.StepSpec {
+	if len(nodes) == 0 {
+		return nil
+	}
+	steps, _, err := restartSteps(p, classify(nodes), restartParams{})
+	if err != nil {
+		return nil
+	}
+	if !gateFirst {
+		steps = steps[1:]
+	}
+	return steps
+}
+
 // ManagedBroker returns the node of a cluster that runs broker id and whose server.properties
 // Brokerium writes.
 func ManagedBroker(c *store.Cluster, list []*store.Node, id int32) (*store.Node, error) {

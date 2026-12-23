@@ -92,7 +92,9 @@ func Setup(ctx context.Context, d Deps) ([]api.Extension, error) {
 		featureRoutes{feature: edition.Configuration, routes: settings.Routes},
 	}
 	if d.Nodes != nil {
-		exts = append(exts, featureRoutes{feature: edition.Security, routes: (&security.Service{Store: d.Store, Nodes: d.Nodes}).Routes})
+		listeners := &security.Service{Store: d.Store, Nodes: d.Nodes}
+		d.Engine.Register(listeners.OperationTypes(), nil)
+		exts = append(exts, featureRoutes{feature: edition.Security, routes: listeners.Routes})
 	}
 	return exts, nil
 }

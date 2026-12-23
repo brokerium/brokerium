@@ -487,10 +487,30 @@ export interface Listeners {
   clients: Listener[];
   /** The client listener that brokers connect to each other on. */
   interBroker: string;
-  /** The listener of controllers and combined nodes, called CONTROLLER. */
+  /** The listener of controllers and combined nodes, CONTROLLER unless the cluster moved to another one. */
   controller: Listener;
   /** Agent clusters: the address the listeners of a node bind to instead of 0.0.0.0, by agent node id. */
   bind?: Record<string, string>;
+  /** Set while change-listeners moves the cluster to other listeners. */
+  transition?: ListenerTransition;
+}
+
+/** The phases of change-listeners. */
+export type ListenerPhase = 'resume' | 'add' | 'switch' | 'register' | 'remove';
+
+/** Listeners between two phases of change-listeners, the old and the new next to each other. */
+export interface ListenerTransition {
+  /** The last phase the listeners come from. */
+  phase: ListenerPhase;
+  /** Not every node has restarted with these listeners yet. */
+  partial?: boolean;
+  /** Client listeners that the cluster keeps until their clients have moved. */
+  leaving?: string[];
+  /** A second controller listener: the new one until the nodes switch to it, the old one after that. */
+  controller?: Listener;
+  /** The client listener Brokerium connects to while the listeners change. */
+  registration?: string;
+  superUsers?: string[];
 }
 
 /** brokerium: the Kafka CA of the installation; ca: an uploaded CA with its key; nodes: an uploaded certificate per node. */
