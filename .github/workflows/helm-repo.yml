@@ -24,7 +24,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACTHUB_REPOSITORY_ID: ${{ vars.ARTIFACTHUB_REPOSITORY_ID }}
         run: deploy/helm/repo/build-index.sh site
-      - uses: actions/upload-pages-artifact@v5.0.0
+      - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: site
 
