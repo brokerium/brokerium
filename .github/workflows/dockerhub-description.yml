@@ -28,7 +28,7 @@ jobs:
             summary: Agent of Brokerium for Apache Kafka® hosts
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: peter-evans/dockerhub-description@v5.0.0
+      - uses: peter-evans/dockerhub-description@v5.0.1
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
